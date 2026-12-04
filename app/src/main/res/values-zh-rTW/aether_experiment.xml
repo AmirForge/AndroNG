@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_lab_experiment_hint">留空時使用預設。用 {bytes} 指定傳輸大小。延遲上限為 0 時不限制。</string>
+    <string name="aether_lab_test_source">測速來源</string>
+    <string name="aether_lab_test_default">應用程式預設</string>
+    <string name="aether_lab_source_https">Worker HTTPS</string>
+    <string name="aether_lab_source_http">Worker HTTP</string>
+    <string name="aether_lab_source_cloudflare">Cloudflare</string>
+    <string name="aether_lab_download_url">自訂下載網址</string>
+    <string name="aether_lab_upload_url">自訂上傳網址</string>
+    <string name="aether_lab_ping_url">自訂延遲測試網址</string>
+    <string name="aether_lab_test_mask">測試 Final Mask JSON（留空關閉）</string>
+    <string name="aether_lab_test_queue">端點測試佇列</string>
+    <string name="aether_lab_queue_serial">依序測試</string>
+    <string name="aether_lab_queue_history">優先已知路徑</string>
+    <string name="aether_lab_queue_prefetch">優先已知路徑並提前掃描</string>
+    <string name="aether_lab_test_invalid">實驗設定無效。</string>
+    <string name="aether_lab_history_count">最多已知路徑（0–5）</string>
+    <string name="aether_lab_refill_count">補掃批次大小（1–10）</string>
+    <string name="aether_lab_reset">重設實驗設定</string>
+</resources>

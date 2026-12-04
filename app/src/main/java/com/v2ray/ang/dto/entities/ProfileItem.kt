@@ -114,6 +114,7 @@ data class ProfileItem(
     var aetherSmartSelection: Boolean? = null,
     var aetherScanNetwork: String? = null,
     var aetherEndpoints: List<String>? = null,
+    var aetherSetupPending: Boolean? = null,
     var aetherObfuscation: String? = null,
 
     /**
@@ -125,6 +126,7 @@ data class ProfileItem(
     var aetherWiwOuter: String? = null,
     var aetherWiwInner: String? = null,
     var aetherFragment: Boolean? = null,
+    var aetherSubscriptionDefaultsApplied: Boolean? = null,
     var aetherFragmentSize: String? = null,
     var aetherFragmentDelay: String? = null,
 
@@ -195,7 +197,13 @@ data class ProfileItem(
 
     companion object {
         fun create(configType: EConfigType): ProfileItem =
-            ProfileItem(configType = configType)
+            ProfileItem(
+                configType = configType,
+                finalMask = AppConfig.AETHER_DEFAULT_FINAL_MASK.takeIf { configType == EConfigType.AETHER },
+                aetherFragment = true.takeIf { configType == EConfigType.AETHER },
+                aetherFragmentSize = "96-128".takeIf { configType == EConfigType.AETHER },
+                aetherFragmentDelay = "1-3".takeIf { configType == EConfigType.AETHER },
+            )
 
         /**
          * v2meda: the names of the members of a proxy chain, as v2meda wrote them into [proxyChainProfiles] before

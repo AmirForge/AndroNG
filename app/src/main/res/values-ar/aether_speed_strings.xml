@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_speed_title">اختبار سرعة نقطة الاتصال</string>
+    <string name="aether_speed_download_kb">حجم التنزيل (كيلوبايت)</string>
+    <string name="aether_speed_upload_kb">حجم الرفع (كيلوبايت، صفر للتعطيل)</string>
+    <string name="aether_speed_timeout">مهلة الاختبار (ثوانٍ)</string>
+    <string name="aether_speed_improvement" formatted="false">الحد الأدنى لتحسن السرعة (%)</string>
+    <string name="aether_speed_invalid">أدخل عددًا صحيحًا لا يقل عن %1$d.</string>
+    <string name="aether_speed_save_failed">تعذّر حفظ إعدادات اختبار السرعة.</string>
+    <string name="aether_speed_count_hint">يُستخدم عدد نقاط الاتصال المحدد أعلاه. يبقى الاتصال الحالي نشطًا.</string>
+    <string name="aether_speed_running">جارٍ اختبار نقاط الاتصال…</string>
+    <string name="aether_speed_run">البحث واختبار السرعة</string>
+    <string name="aether_speed_no_results">لم يعثر الاختبار على نقاط اتصال. تحقق من الإعدادات وحاول مجددًا.</string>
+    <string name="aether_speed_unavailable">—</string>
+    <string name="aether_speed_ms">%1$d مللي ثانية</string>
+    <string name="aether_speed_mbps">%1$.2f ميغابت/ث</string>
+    <string name="aether_speed_metrics">زمن الاستجابة %1$s · التنزيل %2$s · الرفع %3$s</string>
+    <string name="aether_speed_use_endpoint">اختيار نقطة الاتصال</string>
+    <string name="aether_speed_tunnel_unavailable">لم يصبح النفق التجريبي جاهزًا.</string>
+    <string name="aether_speed_no_sample">لم تصل بيانات كافية لقياس سرعة التنزيل.</string>
+    <string name="aether_speed_ping_limit">الحد الأقصى لزمن الاستجابة (مللي ثانية)</string>
+    <string name="aether_speed_first_byte">مهلة أول بايت (ثوانٍ، صفر للتعطيل)</string>
+    <string name="aether_speed_over_ping_limit">أعلى من حد زمن الاستجابة</string>
+    <string name="aether_speed_cycle_timeout">مهلة الدورة (ثوانٍ)</string>
+    <string name="aether_speed_initial_scan">الفحص الأولي</string>
+    <string name="aether_speed_secondary_scan">الفحص الثانوي</string>
+    <string name="aether_speed_ironclad">Ironclad</string>
+    <string name="aether_speed_super_turbo">Super Turbo</string>
+    <string name="aether_speed_connect_timeout">مهلة الاتصال (ثوانٍ)</string>
+    <string name="aether_speed_connect_ms">زمن الاتصال %1$d مللي ثانية</string>
+    <string name="aether_speed_points">%1$d نقطة</string>
+    <string name="aether_active_endpoint">نقطة الاتصال النشطة · %1$s</string>
+    <string name="aether_radar_debug_pick_time">اختيار وقت التحديث</string>
+    <string name="aether_radar_debug_time_too_soon">اختر وقتًا بعد 15 ثانية على الأقل.</string>
+    <string name="aether_card_route_switched">تم التبديل إلى مسار أسرع</string>
+    <string name="aether_card_route_kept">تم الإبقاء على المسار الحالي</string>
+</resources>

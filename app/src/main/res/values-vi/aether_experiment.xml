@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_lab_experiment_hint">Ô trống dùng cấu hình có sẵn. Dùng {bytes} để chỉ kích thước. Giới hạn ping 0 là không giới hạn.</string>
+    <string name="aether_lab_test_source">Nguồn đo tốc độ</string>
+    <string name="aether_lab_test_default">Mặc định của ứng dụng</string>
+    <string name="aether_lab_source_https">Worker HTTPS</string>
+    <string name="aether_lab_source_http">Worker HTTP</string>
+    <string name="aether_lab_source_cloudflare">Cloudflare</string>
+    <string name="aether_lab_download_url">URL tải xuống tùy chỉnh</string>
+    <string name="aether_lab_upload_url">URL tải lên tùy chỉnh</string>
+    <string name="aether_lab_ping_url">URL đo ping tùy chỉnh</string>
+    <string name="aether_lab_test_mask">JSON Final Mask để thử (trống là tắt)</string>
+    <string name="aether_lab_test_queue">Hàng đợi thử điểm cuối</string>
+    <string name="aether_lab_queue_serial">Tuần tự</string>
+    <string name="aether_lab_queue_history">Ưu tiên tuyến đã biết</string>
+    <string name="aether_lab_queue_prefetch">Tuyến đã biết và quét trước</string>
+    <string name="aether_lab_test_invalid">Cài đặt thử nghiệm không hợp lệ.</string>
+    <string name="aether_lab_history_count">Số tuyến đã biết tối đa (0–5)</string>
+    <string name="aether_lab_refill_count">Kích cỡ đợt quét bổ sung (1–10)</string>
+    <string name="aether_lab_reset">Đặt lại cài đặt thử nghiệm</string>
+</resources>

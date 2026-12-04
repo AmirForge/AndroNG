@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_speed_title">端点测速</string>
+    <string name="aether_speed_download_kb">下载量（kB）</string>
+    <string name="aether_speed_upload_kb">上传量（kB，0 表示关闭）</string>
+    <string name="aether_speed_timeout">超时（秒）</string>
+    <string name="aether_speed_improvement" formatted="false">最低速度提升（%）</string>
+    <string name="aether_speed_invalid">请输入不小于 %1$d 的整数。</string>
+    <string name="aether_speed_save_failed">无法保存测速设置。</string>
+    <string name="aether_speed_count_hint">使用上方选择的端点数量。当前连接会保持。</string>
+    <string name="aether_speed_running">正在测试端点…</string>
+    <string name="aether_speed_run">扫描并测速</string>
+    <string name="aether_speed_no_results">未找到端点。请检查配置后重试。</string>
+    <string name="aether_speed_unavailable">—</string>
+    <string name="aether_speed_ms">%1$d 毫秒</string>
+    <string name="aether_speed_mbps">%1$.2f Mbps</string>
+    <string name="aether_speed_metrics">延迟 %1$s · 下载 %2$s · 上传 %3$s</string>
+    <string name="aether_speed_use_endpoint">选择端点</string>
+    <string name="aether_speed_tunnel_unavailable">测试隧道未就绪。</string>
+    <string name="aether_speed_no_sample">下载数据不足，无法测量速度。</string>
+    <string name="aether_speed_ping_limit">最大延迟（毫秒）</string>
+    <string name="aether_speed_first_byte">首字节超时（秒，0 表示关闭）</string>
+    <string name="aether_speed_over_ping_limit">超过延迟上限</string>
+    <string name="aether_speed_cycle_timeout">周期超时（秒）</string>
+    <string name="aether_speed_initial_scan">首次扫描</string>
+    <string name="aether_speed_secondary_scan">补充扫描</string>
+    <string name="aether_speed_ironclad">Ironclad</string>
+    <string name="aether_speed_super_turbo">超级加速</string>
+    <string name="aether_speed_connect_timeout">连接超时（秒）</string>
+    <string name="aether_speed_connect_ms">连接耗时 %1$d 毫秒</string>
+    <string name="aether_speed_points">%1$d 分</string>
+    <string name="aether_active_endpoint">当前端点 · %1$s</string>
+    <string name="aether_radar_debug_pick_time">选择刷新时间</string>
+    <string name="aether_radar_debug_time_too_soon">请选择至少 15 秒后的时间。</string>
+    <string name="aether_card_route_switched">已切换到更快的线路</string>
+    <string name="aether_card_route_kept">已保留当前线路</string>
+</resources>

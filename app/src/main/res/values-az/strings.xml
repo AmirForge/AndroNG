@@ -283,6 +283,8 @@
 
     <string name="title_pref_socks_port">Yerli proksi portu</string>
     <string name="title_pref_aether_listen_port">Aether dinləmə portu</string>
+    <string name="title_pref_aether_fast_connect">Aether sürətli qoşulma</string>
+    <string name="summary_pref_aether_fast_connect">MASQUE/HTTP2 üçün ilkin Turbo skanında təsdiqlənən ilk tuneldən trafik üçün istifadə edir.</string>
     <string name="title_pref_enable_local_proxy">Yerli proksini aktivləşdir</string>
     <string name="summary_pref_enable_local_proxy">Qapalı olduqda, SOCKS proksi əlçatan olmur, buna görə də abunəlik yenilənmələri və bənzər əməliyyatlar proksidən istifadə edə bilmir</string>
     <string name="title_pref_socks_enable_udp" translatable="false">SOCKS5 UDP</string>
@@ -589,7 +591,8 @@
     <string name="subscription_update_progress">%2$s sınaqdan keçirilir: %1$s</string>
     <string name="tasker_blurb_start">%1$s Başlat</string>
     <string name="tasker_blurb_stop">%1$s Dayandır</string>
-    <string name="connection_test_empty_message">ətraflı məlumat yoxdur</string>
+    <string name="connection_test_empty_message">Sınaq serverlərindən cavab gəlmədi</string>
+    <string name="connection_test_ping_unavailable">Qoşulub · Ping ölçülmədi</string>
     <string name="value_unknown">naməlum</string>
     <string name="aether_lab_protocol">Protokol</string>
     <string name="aether_lab_transport">Transport</string>
@@ -597,6 +600,18 @@
     <string name="aether_lab_scan_mode">Skan rejimi</string>
     <string name="aether_lab_obfuscation">Obfuskasiya</string>
     <string name="aether_lab_ip_version">IP versiyası</string>
+    <string name="aether_scan_ipv6_only">Yalnız IPv6</string>
+    <string name="aether_radar_ipv6_speed_warning">Instagram kimi tətbiqlər yavaş işləyirsə və ya bağlantı kəsilirsə, bu seçimdən istifadə etməyin.</string>
+    <string name="aether_radar_fast">Super Turbo</string>
+    <string name="aether_radar_ranked">Yoxlanılmış</string>
+    <string name="aether_radar_auto_refresh">Marşrutu avtomatik yenilə</string>
+    <string name="aether_radar_interval">%1$d dəq</string>
+    <string name="aether_radar_next_refresh">Növbəti yeniləmə %1$s</string>
+    <string name="aether_radar_title">Son nöqtələrin skanı</string>
+    <string name="aether_radar_fast_description">Marşrutu tapıb yoxlamaq üçün %1$d saniyəyədək.</string>
+    <string name="aether_radar_interval_less">Intervalı 15 dəqiqə azalt</string>
+    <string name="aether_radar_interval_more">Intervalı 15 dəqiqə artır</string>
+    <string name="aether_radar_ipv6_help">Yalnız IPv6 dəstəkləyən cihaz və şəbəkədə istifadə edin. Mobil internetdə APN ayarlarında IPv6-nı aktiv etmək lazım ola bilər.</string>
     <string name="aether_lab_exit_final_mask">exit-node finalMask xam JSON, format: { FinalMaskObject }</string>
     <string name="aether_exit_node_freedom">freedom (standart)</string>
     <string name="label_numbered">%1$s (%2$d)</string>
@@ -751,7 +766,7 @@
     <string name="title_aether_core">Aether nüvəsi</string>
     <string name="summary_aether_core">CluvexStudio-nun WARP müştərisi, AGPL-3.0 lisenziyası ilə daxil edilib. Mənbə kodunu açmaq üçün toxunun.</string>
     <string-array name="aether_scan_entries">
-        <item>Turbo</item>
+        <item>Super Turbo</item>
         <item>Balanslı</item>
         <item>Hərtərəfli</item>
         <item>Təsdiqlənmiş</item>
@@ -872,4 +887,38 @@
     <string name="aether_build_configs">Sınaq konfiqurasiyaları</string>
     <string name="aether_build_choose_out_rule">OutRule konfiqurasiyası seçin</string>
     <string name="aether_build_no_out_rules">Əvvəlcə dəstəklənən çıxış konfiqurasiyası əlavə edin.</string>
+    <string name="home_pro_info">Pro məlumatı</string>
+    <string name="home_pro_code">Pro kodu</string>
+    <string name="home_connected">Qoşulub</string>
+    <string name="home_pro_download">Endirmə</string>
+    <string name="home_pro_upload">Yükləmə</string>
+    <string name="home_import_clipboard">Konfiqi yapışdır</string>
+    <plurals name="home_pro_days_left">
+        <item quantity="one">%d gün qalıb</item>
+        <item quantity="other">%d gün qalıb</item>
+    </plurals>
+    <string name="home_pro_scheduled_list_update">Planlaşdırılmış siyahı yeniləməsi</string>
+    <string name="home_pro_next_route_refresh">Növbəti marşrut yeniləməsi</string>
+    <string name="sub_update_hourly">Hər saat avtomatik yeniləmə</string>
+    <string name="subscription_expired_header">Müddəti bitib</string>
+    <string name="home_coach_step">%1$d / 3</string>
+    <string name="home_coach_radar_title">Konfiqurasiyalar yavaşıyıb?</string>
+    <string name="home_coach_radar_body">Bu siyahıdakı bütün konfiqurasiyalar üçün daha yaxşı bağlantı tapmaq üçün yuxarıdakı radara toxunun.</string>
+    <string name="home_coach_turbo_body">Tələsəndə və sürətli bağlantı istəyəndə.</string>
+    <string name="home_coach_verified_body">Tətbiq internetinizdə hansı marşrutların işlədiyini yoxlayır.</string>
+    <string name="home_coach_auto_body">Ən yaxşı marşrutu tətbiq avtomatik tapsın. Başlamaq üçün hər 15 dəqiqəni seçin.</string>
+    <string name="home_coach_refresh_title">Yalnız bu bağlantı yavaşdır?</string>
+    <string name="home_coach_refresh_body">Bu konfiqurasiya üçün daha yaxşı bağlantı tapmaq üçün adının yanındakı dairəvi oxa toxunun.</string>
+    <string name="home_coach_bolt_title">Yeni şəbəkədə bağlantı alınmır?</string>
+    <string name="home_coach_bolt_body">Konfiqurasiyanın yanındakı şimşəyə toxunun. Tətbiq bu bağlantını yenidən qurur və tapdığı ən yaxşı marşrutu seçir.</string>
+    <string name="home_coach_open">Skanı aç</string>
+    <string name="home_coach_next">Növbəti</string>
+    <string name="home_coach_skip">Bələdçini keç</string>
+    <string name="home_coach_done">Bitir</string>
+    <string name="notification_route_refresh">Marşrutu indi yenilə</string>
+    <string name="notification_route_refresh_busy">Marşrut yenilənir…</string>
+    <string name="home_setup_preparing">Tətbiq hazırlanır…</string>
+    <string name="home_setup_failed">Hazırlıq baş tutmadı. İnternet bağlantısını yoxlayın və yenidən cəhd edin.</string>
+    <string name="home_setup_retry">Yenidən cəhd et</string>
+    <string name="home_setup_choose">Konfiqurasiyalarınızı seçin</string>
 </resources>

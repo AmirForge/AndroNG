@@ -528,7 +528,7 @@ object AngConfigManager {
      * @param it The subscription item.
      * @return Subscription update result.
      */
-    fun updateConfigViaSub(it: SubscriptionCache): SubscriptionUpdateResult {
+    fun updateConfigViaSub(it: SubscriptionCache, directNetwork: android.net.Network? = null): SubscriptionUpdateResult {
         try {
             // Check if disabled
             if (!it.subscription.enabled) {
@@ -569,7 +569,7 @@ object AngConfigManager {
                 )
             }
 
-            var configText = try {
+            var configText = if (directNetwork != null) "" else try {
                 val httpPort = SettingsManager.getHttpPort()
                 HttpUtil.getUrlContentWithUserAgent(
                     UrlContentRequest(
@@ -595,7 +595,8 @@ object AngConfigManager {
                             userAgent = userAgent,
                             requestHeaders = requestHeaders
                         ),
-                        captureUsageInfo
+                        captureUsageInfo,
+                        directNetwork = directNetwork,
                     )
                 } catch (e: Exception) {
                     LogUtil.e(AppConfig.TAG, "Update subscription: Failed to get URL content with user agent", HttpUtil.privateDownloadError(e))
@@ -621,7 +622,8 @@ object AngConfigManager {
                 LogUtil.i(AppConfig.TAG, "Subscription updated: ${it.subscription.remarks}, $count configs")
                 return SubscriptionUpdateResult(
                     configCount = count,
-                    successCount = 1
+                    successCount = 1,
+                    updatedGuids = MmkvManager.decodeServerList(it.guid).toSet(),
                 )
             } else {
                 // Got response but no valid configs parsed

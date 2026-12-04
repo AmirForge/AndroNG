@@ -283,6 +283,8 @@
 
     <string name="title_pref_socks_port">স্থানীয় প্রক্সি পোর্ট</string>
     <string name="title_pref_aether_listen_port">Aether-এর লিসেন পোর্ট</string>
+    <string name="title_pref_aether_fast_connect">Aether দ্রুত সংযোগ</string>
+    <string name="summary_pref_aether_fast_connect">MASQUE/HTTP2-এর শুরুর টার্বো স্ক্যানে যাচাই করা প্রথম টানেলটি ট্রাফিকের জন্য ব্যবহার করে।</string>
     <string name="title_pref_enable_local_proxy">লোকাল প্রক্সি সক্ষম করুন</string>
     <string name="summary_pref_enable_local_proxy">বন্ধ থাকলে কোনো SOCKS প্রক্সি পাওয়া যাবে না, তাই সাবস্ক্রিপশন আপডেট ও অনুরূপ কাজ প্রক্সি ব্যবহার করতে পারবে না</string>
     <string name="title_pref_socks_enable_udp" translatable="false">SOCKS5 UDP</string>
@@ -589,7 +591,8 @@
     <string name="subscription_update_progress">%2$s পরীক্ষা করা হচ্ছে: %1$s</string>
     <string name="tasker_blurb_start">%1$s চালু করুন</string>
     <string name="tasker_blurb_stop">%1$s বন্ধ করুন</string>
-    <string name="connection_test_empty_message">কোনো বিবরণ পাওয়া যায়নি</string>
+    <string name="connection_test_empty_message">পরীক্ষার সার্ভার থেকে কোনো সাড়া পাওয়া যায়নি</string>
+    <string name="connection_test_ping_unavailable">সংযুক্ত · পিং পাওয়া যায়নি</string>
     <string name="value_unknown">অজানা</string>
     <string name="aether_lab_protocol">প্রোটোকল</string>
     <string name="aether_lab_transport">ট্রান্সপোর্ট</string>
@@ -597,6 +600,18 @@
     <string name="aether_lab_scan_mode">স্ক্যান মোড</string>
     <string name="aether_lab_obfuscation">অবফাসকেশন</string>
     <string name="aether_lab_ip_version">IP সংস্করণ</string>
+    <string name="aether_scan_ipv6_only">শুধু IPv6</string>
+    <string name="aether_radar_ipv6_speed_warning">Instagram-এর মতো অ্যাপ ধীর হলে বা সংযোগ বারবার বিচ্ছিন্ন হলে এই বিকল্পটি ব্যবহার করবেন না।</string>
+    <string name="aether_radar_fast">সুপার টার্বো</string>
+    <string name="aether_radar_ranked">যাচাইকৃত</string>
+    <string name="aether_radar_auto_refresh">রুট স্বয়ংক্রিয় নবায়ন</string>
+    <string name="aether_radar_interval">%1$d মিনিট</string>
+    <string name="aether_radar_next_refresh">পরবর্তী নবায়ন %1$s</string>
+    <string name="aether_radar_title">এন্ডপয়েন্ট স্ক্যান</string>
+    <string name="aether_radar_fast_description">একটি রুট খুঁজে পরীক্ষা করতে সর্বোচ্চ %1$d সেকেন্ড লাগে।</string>
+    <string name="aether_radar_interval_less">সময় ১৫ মিনিট কমান</string>
+    <string name="aether_radar_interval_more">সময় ১৫ মিনিট বাড়ান</string>
+    <string name="aether_radar_ipv6_help">শুধু IPv6 সমর্থিত ডিভাইস ও নেটওয়ার্কে ব্যবহার করুন। মোবাইল ডেটার জন্য APN সেটিংসে IPv6 চালু করতে হতে পারে।</string>
     <string name="aether_lab_exit_final_mask">exit-node-এর finalMask-এর কাঁচা JSON, ফরম্যাট: { FinalMaskObject }</string>
     <string name="aether_exit_node_freedom">freedom (ডিফল্ট)</string>
     <string name="label_numbered">%1$s (%2$d)</string>
@@ -751,7 +766,7 @@
     <string name="title_aether_core">Aether কোর</string>
     <string name="summary_aether_core">CluvexStudio-এর WARP ক্লায়েন্ট, AGPL-3.0 লাইসেন্সে অন্তর্ভুক্ত। সোর্স কোড খুলতে ট্যাপ করুন।</string>
     <string-array name="aether_scan_entries">
-        <item>টার্বো</item>
+        <item>সুপার টার্বো</item>
         <item>ভারসাম্যপূর্ণ</item>
         <item>পুঙ্খানুপুঙ্খ</item>
         <item>যাচাইকৃত</item>
@@ -871,4 +886,38 @@
     <string name="aether_build_configs">পরীক্ষার কনফিগ তৈরি</string>
     <string name="aether_build_choose_out_rule">OutRule কনফিগ বেছে নিন</string>
     <string name="aether_build_no_out_rules">আগে একটি সমর্থিত আউটবাউন্ড কনফিগ যোগ করুন।</string>
+    <string name="home_pro_info">প্রো তথ্য</string>
+    <string name="home_pro_code">প্রো কোড</string>
+    <string name="home_connected">সংযুক্ত</string>
+    <string name="home_pro_download">ডাউনলোড</string>
+    <string name="home_pro_upload">আপলোড</string>
+    <string name="home_import_clipboard">কনফিগ পেস্ট করুন</string>
+    <plurals name="home_pro_days_left">
+        <item quantity="one">%d দিন বাকি</item>
+        <item quantity="other">%d দিন বাকি</item>
+    </plurals>
+    <string name="home_pro_scheduled_list_update">তালিকা আপডেটের নির্ধারিত সময়</string>
+    <string name="home_pro_next_route_refresh">পরবর্তী রুট আপডেট</string>
+    <string name="sub_update_hourly">প্রতি ঘণ্টায় স্বয়ংক্রিয় আপডেট</string>
+    <string name="subscription_expired_header">মেয়াদ শেষ</string>
+    <string name="home_coach_step">%1$d / ৩</string>
+    <string name="home_coach_radar_title">কনফিগগুলো ধীর হয়ে গেছে?</string>
+    <string name="home_coach_radar_body">এই তালিকার সব কনফিগের জন্য ভালো সংযোগ খুঁজতে উপরের রাডারে চাপ দিন।</string>
+    <string name="home_coach_turbo_body">তাড়াহুড়ো থাকলে এবং দ্রুত সংযোগ চাইলে।</string>
+    <string name="home_coach_verified_body">অ্যাপটি দেখে আপনার ইন্টারনেটে কোন রুটগুলো কাজ করে।</string>
+    <string name="home_coach_auto_body">ভালো রুট খোঁজার কাজটি অ্যাপকে করতে দিন। শুরুতে প্রতি ১৫ মিনিট বেছে নিন।</string>
+    <string name="home_coach_refresh_title">শুধু এই সংযোগটি ধীর?</string>
+    <string name="home_coach_refresh_body">এই কনফিগের জন্য ভালো সংযোগ খুঁজতে নামের পাশের গোল তীরে চাপ দিন।</string>
+    <string name="home_coach_bolt_title">নতুন নেটওয়ার্কে সংযোগ হচ্ছে না?</string>
+    <string name="home_coach_bolt_body">কনফিগের পাশের বজ্র চিহ্নে চাপ দিন। অ্যাপটি সংযোগ নতুন করে তৈরি করে এবং পাওয়া রুটগুলোর মধ্যে সেরাটি বেছে নেয়।</string>
+    <string name="home_coach_open">স্ক্যান খুলুন</string>
+    <string name="home_coach_next">পরবর্তী</string>
+    <string name="home_coach_skip">গাইড এড়িয়ে যান</string>
+    <string name="home_coach_done">শেষ</string>
+    <string name="notification_route_refresh">এখনই রুট রিফ্রেশ করুন</string>
+    <string name="notification_route_refresh_busy">রুট রিফ্রেশ হচ্ছে…</string>
+    <string name="home_setup_preparing">অ্যাপ প্রস্তুত হচ্ছে…</string>
+    <string name="home_setup_failed">প্রস্তুতি সম্পন্ন হয়নি। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।</string>
+    <string name="home_setup_retry">আবার চেষ্টা করুন</string>
+    <string name="home_setup_choose">আপনার কনফিগারেশন বেছে নিন</string>
 </resources>

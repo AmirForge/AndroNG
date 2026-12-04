@@ -9,6 +9,23 @@ import org.junit.jupiter.api.Test
 class ProfileReplacementTest {
 
     @Test
+    fun `a renamed managed Aether profile is matched by its embedded exit`() {
+        val exit = profile(server = "exit.example", port = "443", password = "stable-id")
+        val active = ProfileItem.create(EConfigType.AETHER).apply {
+            remarks = "Old title"
+            aetherProtocol = "masque"
+            aetherTransport = "h2"
+            aetherEmbeddedOutrole = exit
+        }
+        val replacements = linkedMapOf(
+            "different" to active.copy(aetherEmbeddedOutrole = exit.copy(password = "other-id")),
+            "same-exit" to active.copy(remarks = "New title", server = "198.51.100.9"),
+        )
+
+        assertEquals("same-exit", ProfileReplacement.findSelectedReplacement(replacements, "active", active))
+    }
+
+    @Test
     fun `prefers a full match over a remarks-only match`() {
         val profiles = linkedMapOf(
             "remarks" to profile(remarks = "selected", server = "other"),

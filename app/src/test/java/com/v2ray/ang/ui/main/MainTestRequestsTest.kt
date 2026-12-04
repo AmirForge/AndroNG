@@ -9,6 +9,18 @@ import org.junit.jupiter.api.Test
 
 class MainTestRequestsTest {
     @Test
+    fun `IP arriving before ping keeps only the current request testing`() {
+        val requests = MainTestRequests()
+        val expired = requests.beginCurrent()
+        val active = requests.beginCurrent()
+        assertFalse(requests.answerCurrent(expired, delayPending = true))
+        assertTrue(requests.answerCurrent(active, delayPending = true))
+        assertTrue(requests.isTesting)
+        assertTrue(requests.answerCurrent(active))
+        assertFalse(requests.isTesting)
+        assertFalse(requests.answerCurrent(active, delayPending = true))
+    }
+    @Test
     fun healthCheckModeIsOwnedByItsRequestAndNumericModeRemainsTheDefault() {
         val requests = MainTestRequests()
         assertFalse(requests.beginBulk("group").healthOnly)

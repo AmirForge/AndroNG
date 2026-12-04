@@ -272,7 +272,7 @@ fun SubEditScreen(
             )
 
             Text(
-                text = stringResource(R.string.sub_update_every_five_hours),
+                text = stringResource(R.string.sub_update_hourly),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(vertical = 10.dp),
             )

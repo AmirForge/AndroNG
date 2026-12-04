@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connection_diagnostics_title">Network and route</string>
+    <string name="connection_diagnostics_network">Direct network</string>
+    <string name="connection_diagnostics_unknown_network">Unknown network</string>
+    <string name="connection_diagnostics_route">Route</string>
+    <string name="connection_diagnostics_saved">Saved route</string>
+    <string name="connection_diagnostics_standard">Standard route</string>
+    <string name="connection_diagnostics_fallback">Standard route · fallback</string>
+    <string name="connection_diagnostics_pending">Verifying tunnel traffic…</string>
+    <string name="connection_diagnostics_verified">Tunnel carried traffic</string>
+    <string name="connection_diagnostics_verified_with_time">Tunnel carried traffic · %1$d ms</string>
+    <string name="connection_diagnostics_failed">Tunnel verification failed</string>
+    <string name="connection_diagnostics_network_and_asn">%1$s · AS%2$d</string>
+    <string name="connection_diagnostics_asn">AS%1$d</string>
+</resources>

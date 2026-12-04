@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connection_diagnostics_title">الشبكة والمسار</string>
+    <string name="connection_diagnostics_network">الشبكة المباشرة</string>
+    <string name="connection_diagnostics_unknown_network">شبكة غير معروفة</string>
+    <string name="connection_diagnostics_route">المسار</string>
+    <string name="connection_diagnostics_saved">المسار المحفوظ</string>
+    <string name="connection_diagnostics_standard">المسار المعتاد</string>
+    <string name="connection_diagnostics_fallback">المسار المعتاد · احتياطي</string>
+    <string name="connection_diagnostics_pending">جارٍ التحقق من مرور البيانات عبر النفق…</string>
+    <string name="connection_diagnostics_verified">مرّت البيانات عبر النفق</string>
+    <string name="connection_diagnostics_verified_with_time">مرّت البيانات عبر النفق · %1$d مللي ثانية</string>
+    <string name="connection_diagnostics_failed">تعذّر التحقق من مرور البيانات عبر النفق</string>
+    <string name="connection_diagnostics_network_and_asn">%1$s · AS%2$d</string>
+    <string name="connection_diagnostics_asn">AS%1$d</string>
+</resources>

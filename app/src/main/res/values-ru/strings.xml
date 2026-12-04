@@ -283,6 +283,8 @@
 
     <string name="title_pref_socks_port">Порт локального прокси</string>
     <string name="title_pref_aether_listen_port">Порт прослушивания Aether</string>
+    <string name="title_pref_aether_fast_connect">Быстрое подключение Aether</string>
+    <string name="summary_pref_aether_fast_connect">При стартовом турбосканировании MASQUE/HTTP2 использует для трафика первый проверенный туннель.</string>
     <string name="title_pref_enable_local_proxy">Использовать локальный прокси</string>
     <string name="summary_pref_enable_local_proxy">Если отключено, SOCKS-прокси недоступен, поэтому обновления подписки и подобные действия не смогут использовать прокси</string>
     <string name="title_pref_socks_enable_udp" translatable="false">SOCKS5 UDP</string>
@@ -593,7 +595,8 @@
     <string name="subscription_update_progress">Тестирование %2$s: %1$s</string>
     <string name="tasker_blurb_start">Запустить %1$s</string>
     <string name="tasker_blurb_stop">Остановить %1$s</string>
-    <string name="connection_test_empty_message">подробности отсутствуют</string>
+    <string name="connection_test_empty_message">Серверы проверки не ответили</string>
+    <string name="connection_test_ping_unavailable">Подключено · Пинг недоступен</string>
     <string name="value_unknown">неизвестно</string>
     <string name="aether_lab_protocol">Протокол</string>
     <string name="aether_lab_transport">Транспорт</string>
@@ -601,6 +604,18 @@
     <string name="aether_lab_scan_mode">Режим сканирования</string>
     <string name="aether_lab_obfuscation">Обфускация</string>
     <string name="aether_lab_ip_version">Версия IP</string>
+    <string name="aether_scan_ipv6_only">Только IPv6</string>
+    <string name="aether_radar_ipv6_speed_warning">Не используйте эту опцию, если Instagram или похожие приложения работают медленно или теряют соединение.</string>
+    <string name="aether_radar_fast">Супертурбо</string>
+    <string name="aether_radar_ranked">С проверкой</string>
+    <string name="aether_radar_auto_refresh">Автообновление маршрута</string>
+    <string name="aether_radar_interval">%1$d мин</string>
+    <string name="aether_radar_next_refresh">Следующее обновление %1$s</string>
+    <string name="aether_radar_title">Поиск точек подключения</string>
+    <string name="aether_radar_fast_description">До %1$d сек. на поиск и проверку маршрута.</string>
+    <string name="aether_radar_interval_less">Уменьшить интервал на 15 минут</string>
+    <string name="aether_radar_interval_more">Увеличить интервал на 15 минут</string>
+    <string name="aether_radar_ipv6_help">Используйте только в сетях и на устройствах с поддержкой IPv6. Для мобильного интернета может потребоваться включить IPv6 в настройках APN.</string>
     <string name="aether_lab_exit_final_mask">Необработанный JSON finalMask для exit-node, формат: { FinalMaskObject }</string>
     <string name="aether_exit_node_freedom">freedom (по умолчанию)</string>
     <string name="label_numbered">%1$s (%2$d)</string>
@@ -755,7 +770,7 @@
     <string name="title_aether_core">Ядро Aether</string>
     <string name="summary_aether_core">Клиент WARP от CluvexStudio, включён по лицензии AGPL-3.0. Нажмите, чтобы открыть исходный код.</string>
     <string-array name="aether_scan_entries">
-        <item>Турбо</item>
+        <item>Супертурбо</item>
         <item>Сбалансированный</item>
         <item>Тщательный</item>
         <item>Проверенный</item>
@@ -875,4 +890,40 @@
     <string name="aether_build_configs">Создать тестовые конфигурации</string>
     <string name="aether_build_choose_out_rule">Выберите конфигурацию OutRule</string>
     <string name="aether_build_no_out_rules">Сначала импортируйте поддерживаемую исходящую конфигурацию.</string>
+    <string name="home_pro_info">О подписке Pro</string>
+    <string name="home_pro_code">Код Pro</string>
+    <string name="home_connected">Подключено</string>
+    <string name="home_pro_download">Скачано</string>
+    <string name="home_pro_upload">Отправлено</string>
+    <string name="home_import_clipboard">Вставить конфиг</string>
+    <plurals name="home_pro_days_left">
+        <item quantity="one">Остался %d день</item>
+        <item quantity="few">Осталось %d дня</item>
+        <item quantity="many">Осталось %d дней</item>
+        <item quantity="other">Осталось %d дней</item>
+    </plurals>
+    <string name="home_pro_scheduled_list_update">Обновление списка по расписанию</string>
+    <string name="home_pro_next_route_refresh">Следующее обновление маршрута</string>
+    <string name="sub_update_hourly">Автоматическое обновление каждый час</string>
+    <string name="subscription_expired_header">Истёк</string>
+    <string name="home_coach_step">%1$d из 3</string>
+    <string name="home_coach_radar_title">Конфигурации работают медленно?</string>
+    <string name="home_coach_radar_body">Нажмите на радар вверху, чтобы найти более надёжное подключение для всех конфигураций в этом списке.</string>
+    <string name="home_coach_turbo_body">Когда нужно быстро найти подключение.</string>
+    <string name="home_coach_verified_body">Приложение проверяет, какие маршруты работают у вас в сети.</string>
+    <string name="home_coach_auto_body">Доверьте поиск лучшего маршрута приложению. Для начала выберите интервал 15 минут.</string>
+    <string name="home_coach_refresh_title">Медленно работает только это подключение?</string>
+    <string name="home_coach_refresh_body">Нажмите на круглую стрелку рядом с именем, чтобы найти лучшее подключение для этой конфигурации.</string>
+    <string name="home_coach_bolt_title">Не удаётся подключиться в новой сети?</string>
+    <string name="home_coach_bolt_body">Нажмите на молнию рядом с конфигурацией. Приложение настроит подключение заново и выберет лучший из найденных маршрутов.</string>
+    <string name="home_coach_open">Открыть сканирование</string>
+    <string name="home_coach_next">Далее</string>
+    <string name="home_coach_skip">Пропустить</string>
+    <string name="home_coach_done">Готово</string>
+    <string name="notification_route_refresh">Обновить маршрут сейчас</string>
+    <string name="notification_route_refresh_busy">Обновление маршрута…</string>
+    <string name="home_setup_preparing">Подготовка приложения…</string>
+    <string name="home_setup_failed">Не удалось завершить подготовку. Проверьте подключение к интернету и повторите попытку.</string>
+    <string name="home_setup_retry">Повторить</string>
+    <string name="home_setup_choose">Выберите конфигурации</string>
 </resources>

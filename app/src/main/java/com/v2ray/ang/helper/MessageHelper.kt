@@ -12,7 +12,10 @@ import com.v2ray.ang.dto.TestServiceMessage
 import com.v2ray.ang.service.CoreTestService
 import com.v2ray.ang.service.SubscriptionUpdateService
 import com.v2ray.ang.util.LogUtil
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Serializable
+import kotlin.coroutines.resume
 
 object MessageHelper {
     const val SOAR_COMMAND = "com.v2ray.ang.SOAR_COMMAND"
@@ -61,10 +64,26 @@ object MessageHelper {
         what: Int,
         content: Serializable,
         onResult: (handled: Boolean) -> Unit,
+    ) = sendOrderedServiceMessage(ctx, what, content) { handled, _ -> onResult(handled) }
+
+    internal suspend fun queryAetherActiveEndpoint(ctx: Context, guid: String): String? =
+        withTimeoutOrNull(1_500L) {
+            suspendCancellableCoroutine { continuation ->
+                sendOrderedServiceMessage(ctx, AppConfig.MSG_AETHER_ACTIVE_ENDPOINT, guid) { handled, endpoint ->
+                    if (continuation.isActive) continuation.resume(endpoint?.takeIf { handled })
+                }
+            }
+        }
+
+    private fun sendOrderedServiceMessage(
+        ctx: Context,
+        what: Int,
+        content: Serializable,
+        onResult: (Boolean, String?) -> Unit,
     ) {
         val resultReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                onResult(resultCode == Activity.RESULT_OK)
+                onResult(resultCode == Activity.RESULT_OK, resultData)
             }
         }
         try {
@@ -79,7 +98,7 @@ object MessageHelper {
             )
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to send ordered message to service", e)
-            onResult(false)
+            onResult(false, null)
         }
     }
 

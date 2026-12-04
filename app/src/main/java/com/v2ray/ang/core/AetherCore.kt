@@ -32,6 +32,8 @@ data class AetherCore(
     val exit: AetherExit = AetherExit.PLAIN,
     val alternatives: List<List<String>> = emptyList(),
     val smartSelection: Boolean = false,
+    val fastConnect: Boolean? = null,
+    val skipInitialDataCheck: Boolean? = null,
 ) {
 
     /**
@@ -223,8 +225,13 @@ data class AetherCore(
                     AetherCoreManager.withoutOption(AetherCoreManager.buildArguments(next, listenPort), "--log-level")
                 }.distinct()
             } else emptyList()
-            return core.copy(exit = AetherExit.of(profile), alternatives = alternatives.takeIf { it.size > 1 }.orEmpty(),
-                smartSelection = profile.aetherSmartSelection == true && alternatives.size > 1)
+            val policy = if (profile.aetherCommand.isNullOrBlank()) ManagedConnectionPolicy.read(profile.subscriptionId) else null
+            return core.copy(
+                exit = AetherExit.of(profile), alternatives = alternatives.takeIf { it.size > 1 }.orEmpty(),
+                smartSelection = profile.aetherSmartSelection == true && alternatives.size > 1,
+                fastConnect = policy?.flag("configFastConnect"),
+                skipInitialDataCheck = policy?.flag("configSkipDataCheck"),
+            )
         }
 
         /**

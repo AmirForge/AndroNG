@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_speed_title">এন্ডপয়েন্টের গতি পরীক্ষা</string>
+    <string name="aether_speed_download_kb">ডাউনলোডের পরিমাণ (কিলোবাইট)</string>
+    <string name="aether_speed_upload_kb">আপলোডের পরিমাণ (কিলোবাইট, বন্ধ করতে ০)</string>
+    <string name="aether_speed_timeout">সময়সীমা (সেকেন্ড)</string>
+    <string name="aether_speed_improvement" formatted="false">গতির ন্যূনতম উন্নতি (%)</string>
+    <string name="aether_speed_invalid">%1$d বা তার চেয়ে বড় পূর্ণসংখ্যা লিখুন।</string>
+    <string name="aether_speed_save_failed">গতি পরীক্ষার সেটিংস সংরক্ষণ করা যায়নি।</string>
+    <string name="aether_speed_count_hint">উপরে নির্ধারিত সংখ্যক এন্ডপয়েন্ট ব্যবহার করা হবে। বর্তমান সংযোগ চালু থাকবে।</string>
+    <string name="aether_speed_running">এন্ডপয়েন্ট পরীক্ষা চলছে…</string>
+    <string name="aether_speed_run">স্ক্যান ও গতি পরীক্ষা</string>
+    <string name="aether_speed_no_results">কোনো এন্ডপয়েন্ট পাওয়া যায়নি। প্রোফাইল পরীক্ষা করে আবার চেষ্টা করুন।</string>
+    <string name="aether_speed_unavailable">—</string>
+    <string name="aether_speed_ms">%1$d মি.সে.</string>
+    <string name="aether_speed_mbps">%1$.2f Mbps</string>
+    <string name="aether_speed_metrics">পিং %1$s · ডাউনলোড %2$s · আপলোড %3$s</string>
+    <string name="aether_speed_use_endpoint">এন্ডপয়েন্ট নির্বাচন</string>
+    <string name="aether_speed_tunnel_unavailable">পরীক্ষার টানেল প্রস্তুত হয়নি।</string>
+    <string name="aether_speed_no_sample">ডাউনলোডের গতি মাপার মতো যথেষ্ট ডেটা পাওয়া যায়নি।</string>
+    <string name="aether_speed_ping_limit">সর্বোচ্চ পিং (মি.সে.)</string>
+    <string name="aether_speed_first_byte">প্রথম বাইটের সময়সীমা (সেকেন্ড, বন্ধ করতে ০)</string>
+    <string name="aether_speed_over_ping_limit">পিং সীমার বেশি</string>
+    <string name="aether_speed_cycle_timeout">চক্রের সময়সীমা (সেকেন্ড)</string>
+    <string name="aether_speed_initial_scan">প্রাথমিক স্ক্যান</string>
+    <string name="aether_speed_secondary_scan">পরবর্তী স্ক্যান</string>
+    <string name="aether_speed_ironclad">Ironclad</string>
+    <string name="aether_speed_super_turbo">Super Turbo</string>
+    <string name="aether_speed_connect_timeout">সংযোগের সময়সীমা (সেকেন্ড)</string>
+    <string name="aether_speed_connect_ms">সংযোগের সময় %1$d মি.সে.</string>
+    <string name="aether_speed_points">%1$d পয়েন্ট</string>
+    <string name="aether_active_endpoint">সক্রিয় এন্ডপয়েন্ট · %1$s</string>
+    <string name="aether_radar_debug_pick_time">রিফ্রেশের সময় বেছে নিন</string>
+    <string name="aether_radar_debug_time_too_soon">অন্তত ১৫ সেকেন্ড পরের সময় বেছে নিন।</string>
+    <string name="aether_card_route_switched">দ্রুততর রুট সক্রিয় হয়েছে</string>
+    <string name="aether_card_route_kept">বর্তমান রুট রাখা হয়েছে</string>
+</resources>

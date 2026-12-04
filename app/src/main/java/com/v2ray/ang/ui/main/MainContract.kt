@@ -1,5 +1,6 @@
 package com.v2ray.ang.ui.main
 
+import com.v2ray.ang.dto.AetherRouteDiagnostics
 import com.v2ray.ang.dto.ConnectionTestResult
 import com.v2ray.ang.dto.GroupMapItem
 import com.v2ray.ang.dto.LocateTarget
@@ -16,8 +17,10 @@ sealed interface MainStatus {
     data class Connecting(val message: String) : MainStatus
     data object Testing : MainStatus
     data class TestProgress(val progress: String) : MainStatus
-    data class ConnectionTest(val result: ConnectionTestResult) : MainStatus
+    data class ConnectionTest(val result: ConnectionTestResult, val aetherDisplayDelay: Long? = null) : MainStatus
 }
+
+enum class HomeSetup { CHECKING, PREPARING, RETRY, CHOOSE_CONFIG, GUIDE, READY }
 
 /**
  * Main UI state
@@ -27,6 +30,9 @@ data class MainUiState(
     val selectedGroupId: String = "",
     val selectedGuid: String? = null,
     val isRunning: Boolean = false,
+    val connectedProfile: com.v2ray.ang.dto.ConnectedProfile? = null,
+    val routeRefresh: com.v2ray.ang.core.AetherRouteRefresh = com.v2ray.ang.core.AetherRouteRefresh(),
+    val managedRouteRefreshSchedules: Map<String, com.v2ray.ang.core.ManagedRouteRefreshSchedule> = emptyMap(),
     val isTesting: Boolean = false,
     val status: MainStatus = MainStatus.Disconnected,
     val locateTarget: LocateTarget? = null,
@@ -46,6 +52,7 @@ data class MainUiState(
     val proError: Int? = null,
     val proBlockedUntil: Long = 0,
     val usageOpen: Boolean = false,
+    val proInfoGroup: String? = null,
     val usageGroup: String? = null,
     val usageLoading: Boolean = false,
     val diagnosticDialog: Boolean = false,
@@ -64,8 +71,17 @@ data class MainUiState(
     val controlPanel: ControlPanelContent = ControlPanelContent(),
     val endpointRefreshResults: Map<String, Boolean> = emptyMap(),
     val starredTestGuids: Map<String, Set<String>> = emptyMap(),
+    val aetherRouteDiagnostics: AetherRouteDiagnostics? = null,
+    val directNetworkDiagnostics: AetherRouteDiagnostics? = null,
+    val showHomeCoach: Boolean = false,
+    val homeSetup: HomeSetup = HomeSetup.CHECKING,
+    val homeFreeImportError: Int? = null,
 ) {
     val isCreatingAether: Boolean get() = aetherProgress != null
+    val canStartConnection: Boolean get() = homeSetup == HomeSetup.READY
+    val routeRefreshGroup: String get() = connectedProfile?.groupId ?: selectedGroupId
+    fun effectiveRouteRefresh(group: String = routeRefreshGroup): com.v2ray.ang.core.AetherRouteRefresh =
+        managedRouteRefreshSchedules[group]?.applyTo(routeRefresh) ?: routeRefresh
 }
 
 data class AetherProgress(
@@ -87,9 +103,14 @@ sealed interface MainAction {
     /** The screen became visible: what it shows of the service may be out of date. */
     data object RefreshServiceState : MainAction
     data object RefreshControlPanel : MainAction
+    data object DismissHomeCoach : MainAction
+    data object RetryHomeSetup : MainAction
     data object BuyProCode : MainAction
     data object OpenProSubscription : MainAction
     data object OpenUsageReport : MainAction
+    data class OpenUsageReportForGroup(val id: String) : MainAction
+    data class OpenProInfo(val id: String) : MainAction
+    data object CloseProInfo : MainAction
     data object CloseUsageReport : MainAction
     data class SelectUsageGroup(val id: String) : MainAction
     data object DismissProSubscription : MainAction
@@ -142,7 +163,11 @@ sealed interface MainAction {
     data class OpenContact(val username: String) : MainAction
 
     data object RefreshAllAetherEndpoints : MainAction
-    data class ScanAllAetherEndpoints(val mode: com.v2ray.ang.enums.AetherScanMode) : MainAction
+    data class ScanAllAetherEndpoints(val mode: com.v2ray.ang.enums.AetherScanMode, val ipv6Only: Boolean = false) : MainAction
+    data class EnableRouteRefresh(val enabled: Boolean) : MainAction
+    data class SetDebugRouteRefreshTime(val hour: Int, val minute: Int) : MainAction
+    data class ChangeRouteRefreshInterval(val steps: Int) : MainAction
+    data class SetRadarIpv6Only(val enabled: Boolean) : MainAction
     data object CreateAetherProfile : MainAction
     data class RefreshAetherProfile(val guid: String, val rebuild: Boolean = false) : MainAction
     data class ConnectPreparedAether(val guid: String) : MainAction

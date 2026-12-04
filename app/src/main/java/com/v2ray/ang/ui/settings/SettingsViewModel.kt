@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.core.AetherCoreManager
+import com.v2ray.ang.core.AetherSpeedSettings
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.handler.SettingsManager
@@ -17,6 +18,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class SettingsViewModel(application: Application) : BaseViewModel(application) {
@@ -28,13 +31,43 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
     private val _aetherListenPort = MutableStateFlow("")
     val aetherListenPort: StateFlow<String> = _aetherListenPort.asStateFlow()
 
+    private val speedSettingsStore = Mutex()
+    private val _endpointSpeedSettings = MutableStateFlow<AetherSpeedSettings?>(null)
+    internal val endpointSpeedSettings = _endpointSpeedSettings.asStateFlow()
+
     init {
+        viewModelScope.launch {
+            speedSettingsStore.withLock {
+                _endpointSpeedSettings.value = withContext(Dispatchers.IO) { AetherSpeedSettings.read() }
+            }
+        }
         viewModelScope.launch {
             val stored = withContext(Dispatchers.IO) {
                 MmkvManager.decodeSettingsString(AppConfig.PREF_AETHER_LISTEN_PORT).orEmpty()
             }
             // A port set in the meantime is newer than the one read.
             _aetherListenPort.compareAndSet("", stored)
+        }
+    }
+
+    internal fun setEndpointSpeedSetting(field: AetherSpeedSettings.Field, input: String) {
+        viewModelScope.launch {
+            speedSettingsStore.withLock {
+                val current = _endpointSpeedSettings.value ?: return@withLock
+                val updated = current.withValue(field, input)
+                if (updated == null) {
+                    field.minimum?.let { minimum ->
+                        toastError(getApplication<Application>().getString(R.string.aether_speed_invalid, minimum))
+                    } ?: toastError(R.string.aether_lab_test_invalid)
+                    return@withLock
+                }
+                if (updated == current) return@withLock
+                if (withContext(Dispatchers.IO) { updated.write() }) {
+                    _endpointSpeedSettings.value = updated
+                } else {
+                    toastError(R.string.aether_speed_save_failed)
+                }
+            }
         }
     }
 

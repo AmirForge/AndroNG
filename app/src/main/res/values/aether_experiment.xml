@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_lab_experiment_hint">Blank fields use the preset. Use {bytes} for the transfer size. Ping limit 0 disables the cutoff.</string>
+    <string name="aether_lab_test_source">Speed test source</string>
+    <string name="aether_lab_test_default">App default</string>
+    <string name="aether_lab_source_https">Worker HTTPS</string>
+    <string name="aether_lab_source_http">Worker HTTP</string>
+    <string name="aether_lab_source_cloudflare">Cloudflare</string>
+    <string name="aether_lab_download_url">Custom download URL</string>
+    <string name="aether_lab_upload_url">Custom upload URL</string>
+    <string name="aether_lab_ping_url">Custom ping URL</string>
+    <string name="aether_lab_test_mask">Test Final Mask JSON (blank = off)</string>
+    <string name="aether_lab_test_queue">Endpoint test queue</string>
+    <string name="aether_lab_queue_serial">Sequential</string>
+    <string name="aether_lab_queue_history">Known routes first</string>
+    <string name="aether_lab_queue_prefetch">Known routes and scan ahead</string>
+    <string name="aether_lab_test_invalid">Invalid experimental setting.</string>
+    <string name="aether_lab_history_count">Maximum known routes (0–5)</string>
+    <string name="aether_lab_refill_count">Scan refill batch (1–10)</string>
+    <string name="aether_lab_reset">Reset experimental settings</string>
+</resources>

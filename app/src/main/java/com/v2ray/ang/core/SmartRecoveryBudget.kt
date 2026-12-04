@@ -8,6 +8,9 @@ internal class SmartRecoveryBudget {
         fun boundsWarmUp(smart: Boolean, recovery: Boolean): Boolean = smart && recovery
         fun waitsForReload(smart: Boolean, reloading: Boolean, waits: Int): Boolean =
             smart && reloading && waits < MAX_RELOAD_WAITS
+
+        suspend fun probeHealthy(primary: String, fallback: String, probe: suspend (String) -> Boolean): Boolean =
+            probe(primary) || (fallback != primary && probe(fallback))
     }
     private var failures = 0
     private var attempts = 0

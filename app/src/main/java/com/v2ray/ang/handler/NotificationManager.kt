@@ -7,6 +7,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.view.View
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
@@ -29,6 +31,7 @@ object NotificationManager {
     private const val NOTIFICATION_PENDING_INTENT_CONTENT = 0
     private const val NOTIFICATION_PENDING_INTENT_STOP_V2RAY = 1
     private const val NOTIFICATION_PENDING_INTENT_RESTART_V2RAY = 2
+    private const val NOTIFICATION_PENDING_INTENT_REFRESH_ROUTE = 3
     private const val NOTIFICATION_ICON_THRESHOLD = 3000
     private const val QUERY_INTERVAL_MS = 3000L
 
@@ -38,6 +41,9 @@ object NotificationManager {
     private var mNotificationManager: NotificationManager? = null
     private var statusLine: String? = null
     private var lastContentText: String? = null
+    private var routeRefreshAvailable = false
+    private var routeRefreshBusy = false
+    private var profileTitle: CharSequence? = null
 
     /**
      * Shows a line above the traffic text while the running profile cannot carry traffic yet;
@@ -46,10 +52,44 @@ object NotificationManager {
      */
     fun setStatusLine(text: String?) {
         statusLine = text
+        refreshNotification()
+    }
+
+    fun setRouteRefreshAvailable(available: Boolean) {
+        routeRefreshAvailable = available
+        routeRefreshBusy = false
+        refreshNotification()
+    }
+
+    fun setRouteRefreshBusy(busy: Boolean) {
+        routeRefreshBusy = busy
+        refreshNotification()
+    }
+
+    private fun refreshNotification() {
+        val service = getService() ?: return
         val builder = mBuilder ?: return
-        val content = composeContentText()
-        builder.setStyle(NotificationCompat.BigTextStyle().bigText(content))
+        val content = if (routeRefreshBusy) service.getString(R.string.notification_route_refresh_busy) else composeContentText()
         builder.setContentText(content)
+        if (routeRefreshAvailable) {
+            val intent = Intent(AppConfig.BROADCAST_ACTION_SERVICE).setPackage(service.packageName)
+                .putExtra("key", AppConfig.MSG_AETHER_REFRESH_NOW)
+            val action = PendingIntent.getBroadcast(service, NOTIFICATION_PENDING_INTENT_REFRESH_ROUTE,
+                intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val compact = RemoteViews(service.packageName, R.layout.notification_route_refresh).apply {
+                setTextViewText(R.id.route_notification_title, profileTitle)
+                setTextViewText(R.id.route_notification_status, content)
+                setViewVisibility(R.id.route_notification_status, if (content.isNullOrBlank()) View.GONE else View.VISIBLE)
+                setViewVisibility(R.id.route_notification_refresh, if (routeRefreshBusy) View.GONE else View.VISIBLE)
+                setViewVisibility(R.id.route_notification_progress, if (routeRefreshBusy) View.VISIBLE else View.GONE)
+                setOnClickPendingIntent(R.id.route_notification_refresh, action)
+            }
+            builder.setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            builder.setCustomContentView(compact)
+        } else {
+            builder.setCustomContentView(null)
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(content))
+        }
         getNotificationManager()?.notify(NOTIFICATION_ID, builder.build())
     }
 
@@ -86,6 +126,7 @@ object NotificationManager {
         // Reset last query time to avoid querying stats too soon after showing the notification
         lastQueryTime = System.currentTimeMillis()
         lastContentText = null
+        profileTitle = currentConfig?.remarks ?: service.getString(R.string.app_name)
 
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
@@ -106,7 +147,7 @@ object NotificationManager {
 
         mBuilder = NotificationCompat.Builder(service, channelId)
             .setSmallIcon(R.drawable.ic_stat_name)
-            .setContentTitle(currentConfig?.remarks ?: service.getString(R.string.app_name))
+            .setContentTitle(profileTitle)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setShowWhen(false)
@@ -155,6 +196,9 @@ object NotificationManager {
         mBuilder = null
         statusLine = null
         lastContentText = null
+        routeRefreshAvailable = false
+        routeRefreshBusy = false
+        profileTitle = null
         mNotificationManager = null
     }
 
@@ -206,10 +250,7 @@ object NotificationManager {
             builder.setSmallIcon(R.drawable.ic_stat_direct)
         }
         lastContentText = contentText
-        val content = composeContentText()
-        builder.setStyle(NotificationCompat.BigTextStyle().bigText(content))
-        builder.setContentText(content)
-        getNotificationManager()?.notify(NOTIFICATION_ID, builder.build())
+        refreshNotification()
     }
 
     /**

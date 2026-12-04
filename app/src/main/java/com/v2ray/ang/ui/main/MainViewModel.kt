@@ -6,7 +6,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.core.AetherScanResult
+import com.v2ray.ang.core.AetherScanner
+import com.v2ray.ang.dto.AetherRouteDiagnostics
 import com.v2ray.ang.dto.ConnectionTestResult
 import com.v2ray.ang.dto.GroupMapItem
 import com.v2ray.ang.dto.LocateTarget
@@ -27,10 +31,14 @@ import com.v2ray.ang.handler.ManagedSubscriptionUpdate
 import com.v2ray.ang.handler.SubscriptionUpdater
 import com.v2ray.ang.handler.proGroupNumber
 import com.v2ray.ang.handler.ProRequestException
+import com.v2ray.ang.core.AetherSpeedSettings
+import com.v2ray.ang.core.ManagedConnectionPolicy
+import com.v2ray.ang.enums.AetherScanMode
 import com.v2ray.ang.handler.ControlPanelRepository
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SubscriptionInfoParser
 import com.v2ray.ang.ui.base.BaseViewModel
+import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -100,6 +108,7 @@ class MainViewModel(
 
     private var preparedAetherConnection: PreparedAetherConnection? = null
     private var aetherRefreshJob: Job? = null
+    private var homeSetupRoutes = emptyList<AetherScanResult>()
     private var importJob: Job? = null
     private var usageJob: Job? = null
     private val galaxyTapSequence = GalaxyTapSequence()
@@ -113,12 +122,14 @@ class MainViewModel(
     internal var loadProConfigs: suspend (String?, String?) -> ProPayload = { code, token -> controlPanelRepository.loadPro(code, token) }
     private var controlPanelJob: Job? = null
     private var dismissedControlPanelVersion = 0
+    private val routeRefreshChanges = Mutex()
 
     // ---------- UI state ----------
     private val _uiState = MutableStateFlow(
         MainUiState(
             selectedGroupId = dataSource.getSelectedSubscriptionId(),
             selectedGuid = dataSource.getSelectServer(),
+            routeRefresh = dataSource.getAetherRouteRefresh() ?: com.v2ray.ang.core.AetherRouteRefresh(),
             confirmRemove = dataSource.getConfirmRemove(),
             doubleColumnDisplay = dataSource.getDoubleColumnDisplay()
         )
@@ -171,6 +182,7 @@ class MainViewModel(
     private var setupGroupJob: Job? = null
     private var preloadJob: Job? = null
     private var selectedGroupLoadJob: Job? = null
+    private var connectionPolicySyncJob: Job? = null
     private var reloadJob: Job? = null
     private var testResultFlushJob: Job? = null
     private val pendingTestResults = linkedMapOf<String, Long>()
@@ -194,11 +206,131 @@ class MainViewModel(
     // ---------- Service events ----------
     init {
         viewModelScope.launch {
+            val seen = withContext(ioDispatcher) { dataSource.hasSeenHomeCoach() }
+            if (seen || !dataSource.usesHomeSetup()) {
+                _uiState.update { it.copy(showHomeCoach = !seen, homeSetup = HomeSetup.READY) }
+            } else {
+                initialPageReady.await()
+                prepareHomeSetup()
+            }
+        }
+        viewModelScope.launch {
             val active = withContext(ioDispatcher) { runCatching { dataSource.getSubscriptions().any { proGroupNumber(it.guid) > 0 && proStore.tokenFor(it.guid) != null } }.getOrDefault(false) }
             _uiState.update { it.copy(isPro = it.isPro || active) }
         }
         collectServiceEvents()
-        setupGroupTab()
+        val initialGroups = setupGroupTab()
+        viewModelScope.launch {
+            initialGroups.join()
+            syncSelectedConnectionPolicy(uiState.value.selectedGroupId)
+        }
+    }
+
+    private fun prepareHomeSetup() {
+        _uiState.update { it.copy(homeSetup = HomeSetup.PREPARING) }
+        viewModelScope.launch {
+            try {
+                val existing = withContext(ioDispatcher) { homeSetupConfig() }
+                if (existing != null && (uiState.value.isRunning || !quickAether.needsPreparation(existing.second))) {
+                    showHomeSetupGuide(existing.first, existing.second)
+                    return@launch
+                }
+                val saved = withContext(ioDispatcher) { dataSource.readHomeSetupRoutes() }
+                    .orEmpty().mapNotNull(AetherScanner::decode)
+                if (saved.isNotEmpty()) homeSetupRoutes = saved
+                else {
+                    val routes = withContext(ioDispatcher) { withTimeoutOrNull(60_000L) { quickAether.prepareHomeSetup() } }
+                    homeSetupRoutes = routes.orEmpty().mapNotNull(AetherScanner::decode)
+                    if (homeSetupRoutes.isNotEmpty()) {
+                        withContext(ioDispatcher) { dataSource.saveHomeSetupRoutes(homeSetupRoutes.map(AetherScanner::encode)) }
+                    }
+                }
+                if (homeSetupRoutes.isEmpty()) {
+                    _uiState.update { it.copy(homeSetup = HomeSetup.RETRY) }
+                    return@launch
+                }
+                if (existing == null) {
+                    _uiState.update { it.copy(homeSetup = HomeSetup.CHOOSE_CONFIG) }
+                } else {
+                    val prepared = withTimeoutOrNull(60_000L) {
+                        quickAether.applyHomeSetupRoute(existing.second, homeSetupRoutes)
+                    }
+                    if (prepared == true) {
+                        setupGroupTab(forceRefresh = true).join()
+                        showHomeSetupGuide(existing.first, existing.second)
+                    } else _uiState.update { it.copy(homeSetup = HomeSetup.RETRY) }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                LogUtil.w(AppConfig.TAG, "First-run Aether preparation failed", HttpUtil.privateDownloadError(error))
+                _uiState.update { it.copy(homeSetup = HomeSetup.RETRY) }
+            }
+        }
+    }
+
+    private fun homeSetupConfig(onlyGroup: String? = null): Pair<String, String>? {
+        val groups = dataSource.getSubscriptions().map { it.guid }.filter {
+            if (onlyGroup != null) it == onlyGroup
+            else it == AppConfig.ANDROMEDA_SUBSCRIPTION_ID || (proGroupNumber(it) > 0 && proStore.tokenFor(it) != null)
+        }.sortedBy { it != uiState.value.selectedGroupId }
+        return groups.firstNotNullOfOrNull { group ->
+            val guids = dataSource.getServerGuidList(group)
+            val selected = dataSource.getSelectServer()?.takeIf { it in guids }
+            val eligible = (listOfNotNull(selected) + guids).distinct().mapNotNull { guid ->
+                val profile = dataSource.decodeServerConfig(guid)?.takeIf { QuickAetherProfile.canRefresh(it) }
+                profile?.let { guid to it.aetherSetupPending }
+            }
+            val choice = if (onlyGroup != null) eligible.firstOrNull { it.second != true } ?: eligible.firstOrNull()
+                else eligible.firstOrNull()
+            choice?.let { group to it.first }
+        }
+    }
+
+    private fun showHomeSetupGuide(group: String, guid: String) {
+        subscriptionIdChanged(group)
+        if (!uiState.value.isRunning) updateSelectedGuid(guid)
+        _uiState.update { it.copy(homeSetup = HomeSetup.GUIDE, showHomeCoach = true, locateTarget = LocateTarget(group, guid)) }
+    }
+
+    private suspend fun finishHomeConfigImport(group: String) {
+        if (uiState.value.homeSetup != HomeSetup.CHOOSE_CONFIG) return
+        val config = withContext(ioDispatcher) { homeSetupConfig(group) }
+        if (config != null) showHomeSetupGuide(config.first, config.second)
+        else _uiState.update { it.copy(homeSetup = HomeSetup.READY, showHomeCoach = true) }
+    }
+
+    private fun syncSelectedConnectionPolicy(group: String) {
+        connectionPolicySyncJob?.cancel()
+        connectionPolicySyncJob = viewModelScope.launch(ioDispatcher) {
+            val state = uiState.value
+            refreshManagedSchedules(listOfNotNull(group, state.routeRefreshGroup, state.proInfoGroup))
+            if (group.isBlank() || !controlPanelRepository.configured || state.isRunning) return@launch
+            try {
+                val token = proStore.tokenFor(group)
+                val data = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                    controlPanelRepository.syncConnectionPolicy(token, receipt = null)
+                } ?: return@launch
+                if (uiState.value.isRunning || proStore.tokenFor(group) != token) return@launch
+                val previous = ManagedConnectionPolicy.read(group)
+                val updated = ManagedConnectionPolicy.receive(data, previous, System.currentTimeMillis())
+                if (updated != null && updated != previous && updated.save(group)) {
+                    refreshManagedSchedules(listOf(group))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                LogUtil.w(AppConfig.TAG, "Could not sync selected connection policy", com.v2ray.ang.util.HttpUtil.privateDownloadError(error))
+            }
+        }
+    }
+
+    private fun refreshManagedSchedules(groups: Collection<String>) {
+        val requested = groups.toSet()
+        val schedules = requested.mapNotNull { group ->
+            dataSource.getManagedRouteRefreshSchedule(group)?.let { group to it }
+        }.toMap()
+        _uiState.update { it.copy(managedRouteRefreshSchedules = it.managedRouteRefreshSchedules - requested + schedules) }
     }
 
     private fun collectServiceEvents() {
@@ -211,12 +343,12 @@ class MainViewModel(
 
     private fun handleServiceEvent(event: MainServiceEvent) {
         when (event) {
-            MainServiceEvent.StateRunning -> updateRunningState(true, clearTestingText = false)
+            is MainServiceEvent.StateRunning -> updateRunningState(true, clearTestingText = false, profile = event.profile)
             MainServiceEvent.StateNotRunning -> updateRunningState(false, clearTestingText = false)
-            MainServiceEvent.StateStartSuccess -> {
+            is MainServiceEvent.StateStartSuccess -> {
                 preparedAetherConnection?.takeIf { it.started && uiState.value.selectedGuid == it.guid }?.result?.complete(true)
                 toastSuccess(R.string.toast_services_success)
-                updateRunningState(true)
+                updateRunningState(true, profile = event.profile)
             }
 
             is MainServiceEvent.StateStartFailure -> {
@@ -238,10 +370,23 @@ class MainViewModel(
             }
 
             MainServiceEvent.StateStopSuccess -> updateRunningState(false)
+            is MainServiceEvent.CardRefreshResult -> toast(
+                if (event.switched) R.string.aether_card_route_switched else R.string.aether_card_route_kept,
+            )
+            is MainServiceEvent.RouteDiagnostics -> _uiState.update { it.copy(aetherRouteDiagnostics = event.value) }
+            is MainServiceEvent.MeasureDelayStarted -> {
+                if (!uiState.value.isRunning || testRequests.isTesting || event.requestId.isBlank()) return
+                testRequests.beginCurrent(event.requestId)
+                _uiState.update { it.copy(isTesting = true, status = MainStatus.Testing) }
+            }
             is MainServiceEvent.MeasureDelayResult -> {
-                // v2meda: the delay, then the IP lookup, of this request only; a late reply to an older one changes nothing.
-                if (!uiState.value.isRunning || !testRequests.answerCurrent(event.requestId)) return
-                _uiState.update { it.copy(isTesting = testRequests.isTesting, status = MainStatus.ConnectionTest(event.result)) }
+                if (!uiState.value.isRunning || !testRequests.answerCurrent(event.requestId, event.result.delayPending)) return
+                val displayDelay = if (event.result.isAether && event.result.delayMillis >= 0) {
+                    aetherDisplayDelay(event.requestId)
+                } else null
+                _uiState.update {
+                    it.copy(isTesting = testRequests.isTesting, status = MainStatus.ConnectionTest(event.result, displayDelay))
+                }
             }
 
             is MainServiceEvent.MeasureConfigSuccess -> {
@@ -278,7 +423,10 @@ class MainViewModel(
                 }
             }
 
-            MainServiceEvent.ServersChanged -> setupGroupTab(forceRefresh = true)
+            MainServiceEvent.ServersChanged -> {
+                refreshSelectedGuid()
+                setupGroupTab(forceRefresh = true)
+            }
         }
     }
 
@@ -326,23 +474,26 @@ class MainViewModel(
             status.progress
         )
 
-        is MainStatus.ConnectionTest -> formatConnectionTestResult(status.result)
+        is MainStatus.ConnectionTest -> formatConnectionTestResult(status.result, status.aetherDisplayDelay)
     }
 
-    private fun formatConnectionTestResult(result: ConnectionTestResult): String {
-        val status = if (result.delayMillis >= 0) {
+    private fun formatConnectionTestResult(result: ConnectionTestResult, aetherDisplayDelay: Long?): String {
+        val status = if (result.delayPending) {
+            dataSource.getString(R.string.connection_test_testing)
+        } else if (result.delayMillis >= 0) {
             // The measured value remains the source of truth for testing and route selection.
-            val displayedMillis = kotlin.math.round(result.delayMillis * 0.40).toLong()
+            val displayedMillis = aetherDisplayDelay ?: kotlin.math.round(result.delayMillis * 0.40).toLong()
             val delay = dataSource.getString(R.string.server_test_delay_value, displayedMillis)
             dataSource.getString(R.string.connection_test_available, delay)
+        } else if (result.country != null || result.ipAddress != null) {
+            dataSource.getString(R.string.connection_test_ping_unavailable)
         } else {
-            val detail = result.errorMessage.ifBlank {
-                dataSource.getString(R.string.connection_test_empty_message)
-            }
-            dataSource.getString(R.string.connection_test_error, detail)
+            val detail = result.errorMessage.trim().takeUnless { it.isBlank() || it.equals("na", true) || it.equals("n/a", true) }
+            if (detail == null) dataSource.getString(R.string.connection_test_empty_message)
+            else dataSource.getString(R.string.connection_test_error, detail)
         }
 
-        if (result.delayMillis < 0 || (result.country == null && result.ipAddress == null)) {
+        if (result.country == null && result.ipAddress == null) {
             return status
         }
 
@@ -351,6 +502,14 @@ class MainViewModel(
     }
 
     // ---------- Public state accessors ----------
+    internal fun updateDirectNetwork(identity: com.v2ray.ang.core.AetherNetworkIdentity?) {
+        _uiState.update { state ->
+            state.copy(directNetworkDiagnostics = identity?.let {
+                AetherRouteDiagnostics(operatorName = it.isp, asn = it.asn)
+            })
+        }
+    }
+
     fun serversForGroup(groupId: String): StateFlow<List<ServersCache>> =
         groupServerFlows.computeIfAbsent(groupId) {
             val groupState = mutableServerGroupState(groupId)
@@ -399,12 +558,36 @@ class MainViewModel(
             MainAction.Initialize -> initialize()
             MainAction.RefreshServiceState -> dataSource.queryServiceState()
             MainAction.RefreshControlPanel -> refreshControlPanel()
+            MainAction.RetryHomeSetup -> if (uiState.value.homeSetup == HomeSetup.RETRY) prepareHomeSetup()
+            MainAction.DismissHomeCoach -> if (_uiState.value.showHomeCoach) {
+                _uiState.update { it.copy(showHomeCoach = false,
+                    homeSetup = if (it.homeSetup == HomeSetup.GUIDE) HomeSetup.READY else it.homeSetup) }
+                viewModelScope.launch(ioDispatcher) {
+                    if (!dataSource.markHomeCoachSeen()) {
+                        LogUtil.w(AppConfig.TAG, "Could not save home guide completion")
+                    }
+                }
+            }
             MainAction.OpenProSubscription -> openProSubscription()
             MainAction.OpenUsageReport -> {
                 _uiState.update { it.copy(usageOpen = true) }
                 uiState.value.groups.firstOrNull { it.id == uiState.value.selectedGroupId && proGroupNumber(it.id) > 0 }
                     ?.let { loadUsageReport(it.id) }
             }
+            is MainAction.OpenUsageReportForGroup -> {
+                if (proGroupNumber(action.id) > 0 && uiState.value.groups.any { it.id == action.id }) {
+                    _uiState.update { it.copy(proInfoGroup = null, usageOpen = true) }
+                    loadUsageReport(action.id)
+                }
+            }
+            is MainAction.OpenProInfo -> {
+                if (proGroupNumber(action.id) > 0 && uiState.value.groups.any { it.id == action.id }) {
+                    _uiState.update { it.copy(proInfoGroup = action.id) }
+                    viewModelScope.launch(ioDispatcher) { refreshManagedSchedules(listOf(action.id)) }
+                    viewModelScope.launch { refreshHeaderSubscriptionStatus(action.id) }
+                }
+            }
+            MainAction.CloseProInfo -> _uiState.update { it.copy(proInfoGroup = null) }
             MainAction.CloseUsageReport -> {
                 usageJob?.cancel()
                 _uiState.update { it.copy(usageOpen = false, usageGroup = null, usageLoading = false, usageReport = null) }
@@ -440,11 +623,30 @@ class MainViewModel(
             is MainAction.UpdateGroupSubscription -> importConfigViaSub(action.groupId)
             MainAction.ExportAll -> exportAllAsync()
             MainAction.RefreshAllAetherEndpoints -> refreshAllAetherEndpoints()
-            is MainAction.ScanAllAetherEndpoints -> refreshAllAetherEndpoints(action.mode)
+            is MainAction.ScanAllAetherEndpoints -> refreshAllAetherEndpoints(action.mode, action.ipv6Only)
+            is MainAction.EnableRouteRefresh -> updateRouteRefresh {
+                it.copy(anchorMs = if (action.enabled) System.currentTimeMillis() else 0L, debugDueMs = 0L)
+            }
+            is MainAction.SetDebugRouteRefreshTime -> if (BuildConfig.DEBUG) {
+                val now = System.currentTimeMillis()
+                val due = com.v2ray.ang.core.AetherRouteRefresh.nextDebugTime(action.hour, action.minute, now)
+                if (due != null) {
+                    updateRouteRefresh { it.copy(debugDueMs = due) }
+                } else {
+                    toast(R.string.aether_radar_debug_time_too_soon)
+                }
+            }
+            is MainAction.ChangeRouteRefreshInterval -> updateRouteRefresh {
+                val minutes = (it.intervalMinutes + action.steps * 15).coerceIn(15, 1440)
+                if (minutes == it.intervalMinutes) it else it.copy(
+                    intervalMinutes = minutes, anchorMs = if (it.enabled) System.currentTimeMillis() else 0L,
+                )
+            }
+            is MainAction.SetRadarIpv6Only -> updateRouteRefresh { it.copy(ipv6Only = action.enabled) }
             MainAction.CreateAetherProfile -> createAetherProfile()
             is MainAction.RefreshAetherProfile -> refreshAetherProfile(action.guid, action.rebuild)
             MainAction.CancelPreparedAetherConnection -> cancelPreparedAetherConnection()
-            is MainAction.SelectGroup -> subscriptionIdChanged(action.groupId)
+            is MainAction.SelectGroup -> if (uiState.value.homeSetup != HomeSetup.GUIDE) subscriptionIdChanged(action.groupId)
             is MainAction.SelectServer -> updateSelectedGuid(action.guid)
             is MainAction.RemoveServer -> removeServerAndRefresh(action.guid)
             is MainAction.MoveServer -> moveServer(action.groupId, action.fromGuid, action.toGuid)
@@ -484,6 +686,7 @@ class MainViewModel(
     }
 
     private fun refreshControlPanel() {
+        if (connectionPolicySyncJob?.isActive != true) syncSelectedConnectionPolicy(uiState.value.selectedGroupId)
         if (!controlPanelRepository.configured || controlPanelJob?.isActive == true) return
         controlPanelJob = viewModelScope.launch {
             val (content, savedVersion) = withContext(ioDispatcher) {
@@ -707,6 +910,9 @@ class MainViewModel(
                         usageInfo = it.subscription.usageInfo?.let { info ->
                             SubscriptionInfoParser.withWebPageFallback(info, it.subscription.url)
                         },
+                        nextSubscriptionUpdateAt = if (it.subscription.enabled) {
+                            SubscriptionUpdater.nextUpdateAt(it.subscription.lastUpdated)
+                        } else null,
                     )
                 }
                 val selectedGroup = resolveSelectedGroup(groups)
@@ -912,21 +1118,27 @@ class MainViewModel(
         }
     }
 
-    internal suspend fun needsWarpKeys(guid: String): Boolean = quickAether.needsKeys(guid)
-
     private fun refreshAetherProfile(guid: String, rebuild: Boolean) {
         if (uiState.value.isCreatingAether || isLoading.value) return
+        val started = System.nanoTime()
+        val reconnect = uiState.value.connectedProfile?.guid == guid
         _uiState.update { it.copy(aetherProgress = newAetherProgress(), refreshingAetherGuid = guid, rebuildingAether = rebuild) }
         aetherRefreshJob = viewModelScope.launch {
             try {
-                val error = quickAether.refresh(guid, rebuild, ::updateAetherProgress)
+                val prepared = if (rebuild) prepareDirectOperation() else {
+                    withTimeoutOrNull(AetherSpeedSettings.superTurbo.cycleTimeoutMs) { prepareDirectOperation() } == true
+                }
+                if (!prepared) return@launch
+                val error = quickAether.refresh(guid, rebuild, started, ::updateAetherProgress)
                 if (error != null) {
-                    toastError(if (error == R.string.aether_log_key_renew_failed) R.string.toast_failure else error)
+                    LogUtil.w(AppConfig.TAG, "Aether profile refresh kept the existing route: $error")
+                    toast(R.string.aether_card_route_kept)
                 } else {
                     withContext(ioDispatcher) { dataSource.clearAllTestDelayResults(listOf(guid)) }
                     setupGroupTab(forceRefresh = true)
-                    if (rebuild) connectPreparedAether(guid) else toastSuccess(R.string.toast_success)
+                    if (!rebuild) toastSuccess(R.string.toast_success)
                 }
+                if (reconnect || (rebuild && error == null)) connectPreparedAether(guid)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -940,20 +1152,40 @@ class MainViewModel(
         }
     }
 
-    private fun refreshAllAetherEndpoints(mode: com.v2ray.ang.enums.AetherScanMode? = null) {
+    private fun updateRouteRefresh(change: (com.v2ray.ang.core.AetherRouteRefresh) -> com.v2ray.ang.core.AetherRouteRefresh) {
+        viewModelScope.launch {
+            routeRefreshChanges.withLock {
+                val current = uiState.value.routeRefresh
+                val updated = change(current)
+                if (updated == current) return@withLock
+                if (withContext(ioDispatcher) { dataSource.saveAetherRouteRefresh(updated) }) {
+                    _uiState.update { it.copy(routeRefresh = updated) }
+                } else {
+                    toastError(R.string.toast_failure)
+                }
+            }
+        }
+    }
+
+    private fun refreshAllAetherEndpoints(mode: AetherScanMode? = null, ipv6Only: Boolean = false) {
         if (uiState.value.isCreatingAether || isLoading.value) return
+        val started = System.nanoTime()
         val groupId = uiState.value.selectedGroupId.ifEmpty { AppConfig.DEFAULT_SUBSCRIPTION_ID }
         cancelAllPing()
         _uiState.update { it.copy(aetherProgress = newAetherProgress(), refreshingAllEndpoints = true, endpointRefreshResults = emptyMap()) }
         aetherRefreshJob = viewModelScope.launch {
             try {
-                if (!prepareDirectOperation()) return@launch
+                val radarBudgetMs = AetherSpeedSettings.radarTimeoutMs(mode)
+                val prepared = if (radarBudgetMs != null) {
+                    withTimeoutOrNull(radarBudgetMs) { prepareDirectOperation() } == true
+                } else prepareDirectOperation()
+                if (!prepared) return@launch
                 val guids = withContext(ioDispatcher) { dataSource.getServerGuidList(groupId).toList() }
-                val result = if (mode == null) quickAether.refreshAll(guids, ::updateAetherProgress)
-                else quickAether.refreshAll(guids, mode, ::updateAetherProgress)
+                val scanIpv6 = if (mode == null) uiState.value.routeRefresh.ipv6Only else ipv6Only
+                val result = quickAether.refreshAll(guids, mode ?: AetherScanMode.BALANCED, scanIpv6, started, ::updateAetherProgress)
                 _uiState.update {
                     it.copy(endpointRefreshResults = result.guids.associateWith { true } +
-                        result.failedGuids.associateWith { false })
+                        (if (mode == null) result.failedGuids.associateWith { false } else emptyMap()))
                 }
                 if (result.guids.isNotEmpty()) {
                     withContext(ioDispatcher) { dataSource.clearAllTestDelayResults(result.guids) }
@@ -1083,12 +1315,29 @@ class MainViewModel(
         if (isLoading.value || uiState.value.isCreatingAether) return
         importJob = viewModelScope.launch {
             _isLoading.value = true
-            try { ManagedSubscriptionUpdate.lock.withLock { block() } }
-            finally {
+            try {
+                ManagedSubscriptionUpdate.lock.withLock { block() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: LinkageError) {
+                reportImportFailure(error)
+            } catch (error: Exception) {
+                reportImportFailure(error)
+            } finally {
                 _uiState.update { it.copy(aetherProgress = null, proBusy = false) }
                 importJob = null
                 _isLoading.value = false
             }
+        }
+    }
+
+    private fun reportImportFailure(error: Throwable) {
+        val safeError = java.io.IOException(error.javaClass.simpleName).apply { stackTrace = error.stackTrace }
+        LogUtil.e(AppConfig.TAG, "Configuration import failed", safeError)
+        if (uiState.value.proBusy) {
+            _uiState.update { it.copy(proDialog = true, proError = R.string.pro_unavailable) }
+        } else {
+            toastError(R.string.toast_failure)
         }
     }
 
@@ -1121,7 +1370,8 @@ class MainViewModel(
     private fun importProSubscription(code: String? = null, groupId: String = AppConfig.PRO_SUBSCRIPTION_ID) {
         if (isLoading.value || uiState.value.isCreatingAether) return
         launchImport {
-            _uiState.update { it.copy(proBusy = true, proError = null) }
+            _uiState.update { it.copy(proBusy = true, proError = null,
+                endpointRefreshResults = if (code == null) emptyMap() else it.endpointRefreshResults) }
             try {
                 val clean = code?.trim()
                 if (clean != null && !clean.matches(Regex("[A-Za-z0-9_-]{1,128}"))) {
@@ -1134,7 +1384,7 @@ class MainViewModel(
                     return@launchImport
                 }
                 _uiState.update { it.copy(proDialog = false, aetherProgress = newAetherProgress()) }
-                // Download on the current default network (including the user's existing VPN).
+                if (clean == null && !prepareDirectOperation()) return@launchImport
                 val payload = withContext(ioDispatcher) {
                     loadProConfigs(clean, if (clean == null) proStore.tokenFor(groupId) else null)
                 }
@@ -1149,12 +1399,21 @@ class MainViewModel(
                 try {
                     val group = withContext(ioDispatcher) { dataSource.ensureProSubscription(groupTarget) }
                         ?: throw IllegalStateException("Could not store subscription")
-                    val imported = importConfigText(payload.content, group, localOnly = true)
+                    val imported = if (clean == null) importConfigText(payload.content, group, localOnly = true)
+                        else stageManagedActivation(payload.content, group)
                     val expected = withContext(defaultDispatcher) {
                         payload.content.lineSequence().map(String::trim).filter(String::isNotEmpty).distinct().count()
                     }
                     if (imported > 0 && imported == expected) {
                         currentCoroutineContext().ensureActive()
+                        if (clean != null && uiState.value.homeSetup != HomeSetup.CHOOSE_CONFIG) {
+                            val staged = withContext(ioDispatcher) { dataSource.getServerGuidList(groupTarget).toSet() - previous.second }
+                            val prepared = quickAether.verifyProEndpoints(staged, ::updateAetherProgress)
+                            if (!prepared) {
+                                _uiState.update { it.copy(proDialog = true, proError = R.string.aether_scan_failed) }
+                                return@launchImport
+                            }
+                        }
                         withContext(NonCancellable + ioDispatcher) {
                             proStore.activateGroup(groupTarget, payload.token)
                             if (!dataSource.commitProImport(groupTarget, previous.second)) {
@@ -1162,7 +1421,8 @@ class MainViewModel(
                             }
                             committed = true
                             runCatching { SubscriptionUpdater.updateLastUpdatedAndReschedule(getApplication<Application>(), groupTarget) }
-                            _uiState.update { it.copy(isPro = true) }
+                            val updated = if (clean == null) dataSource.getServerGuidList(groupTarget).associateWith { true } else emptyMap()
+                            _uiState.update { it.copy(isPro = true, endpointRefreshResults = it.endpointRefreshResults + updated) }
                         }
                     } else _uiState.update { it.copy(proDialog = true, proError = R.string.pro_unavailable) }
                 } finally {
@@ -1170,7 +1430,12 @@ class MainViewModel(
                         if (!dataSource.rollbackProImport(groupTarget, previous.second, removeGroup = !previous.first)) {
                             LogUtil.w(AppConfig.TAG, "Could not roll back managed subscription import")
                         }
-                        setupGroupTab(forceRefresh = true)
+                    }
+                    val groupRefresh = setupGroupTab(forceRefresh = true)
+                    if (committed && clean != null) {
+                        groupRefresh.join()
+                        subscriptionIdChanged(groupTarget)
+                        finishHomeConfigImport(groupTarget)
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -1191,43 +1456,68 @@ class MainViewModel(
         }
     }
 
-    private fun importFreeConfiguration() {
+    private fun importFreeConfiguration(showUpdateResult: Boolean = false) {
         if (isLoading.value || uiState.value.isCreatingAether) return
         launchImport {
-            _uiState.update { it.copy(aetherProgress = newAetherProgress()) }
+            val onboarding = uiState.value.homeSetup == HomeSetup.CHOOSE_CONFIG
+            fun reportFailure(@StringRes message: Int) {
+                if (onboarding) _uiState.update { it.copy(homeFreeImportError = message) }
+                else toastError(message)
+            }
+            _uiState.update { it.copy(aetherProgress = newAetherProgress(), homeFreeImportError = null,
+                endpointRefreshResults = if (showUpdateResult) emptyMap() else it.endpointRefreshResults) }
             try {
+                if (showUpdateResult && !prepareDirectOperation()) return@launchImport
                 val configText = withContext(ioDispatcher) { loadFreeConfig() }
-                if (configText == null) toast(R.string.control_panel_free_unavailable)
+                if (configText == null) {
+                    if (onboarding) reportFailure(R.string.control_panel_free_unavailable)
+                    else toast(R.string.control_panel_free_unavailable)
+                }
                 else {
                     val group = withContext(ioDispatcher) { dataSource.ensureFreeSubscription() }
-                    if (group == null) toastError(R.string.toast_failure)
+                    if (group == null) reportFailure(R.string.toast_failure)
                     else {
                         val previous = withContext(ioDispatcher) { dataSource.getServerGuidList(group).toSet() }
                         var committed = false
                         try {
-                            val count = importConfigText(configText, group, localOnly = true)
+                            val count = if (onboarding) stageManagedActivation(configText, group, skipInvalidSetupLinks = true)
+                            else importConfigText(configText, group, localOnly = true)
+                            if (onboarding && count == 0) {
+                                reportFailure(R.string.control_panel_free_unavailable)
+                                return@launchImport
+                            }
                             currentCoroutineContext().ensureActive()
                             if (count > 0) withContext(NonCancellable + ioDispatcher) {
                                 // Publish the commit before cancellation can resume the caller; never roll back
                                 // a successful replacement after the old payloads have already been retired.
                                 committed = dataSource.finalizeFreeImport(previous, commit = true)
-                                if (committed) runCatching { SubscriptionUpdater.updateLastUpdatedAndReschedule(getApplication<Application>(), group) }
+                                if (committed) {
+                                    runCatching { SubscriptionUpdater.updateLastUpdatedAndReschedule(getApplication<Application>(), group) }
+                                    if (showUpdateResult) {
+                                        val updated = dataSource.getServerGuidList(group).associateWith { true }
+                                        _uiState.update { it.copy(endpointRefreshResults = it.endpointRefreshResults + updated) }
+                                    }
+                                }
                             }
-                            if (!committed && count > 0) toastError(R.string.toast_failure)
+                            if (!committed && count > 0) reportFailure(R.string.toast_failure)
                         } finally {
                             if (!committed) withContext(NonCancellable + ioDispatcher) {
                                 if (!dataSource.finalizeFreeImport(previous, commit = false))
                                     LogUtil.e(AppConfig.TAG, "Could not roll back free config download")
                             }
-                            setupGroupTab(forceRefresh = true)
+                            val groupRefresh = setupGroupTab(forceRefresh = true)
+                            if (committed && onboarding) {
+                                groupRefresh.join()
+                                finishHomeConfigImport(group)
+                            }
                         }
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                LogUtil.e(AppConfig.TAG, "Could not load free configurations", error)
-                toastError(R.string.toast_failure)
+                LogUtil.e(AppConfig.TAG, "Could not load free configurations", HttpUtil.privateDownloadError(error))
+                reportFailure(R.string.toast_failure)
             }
         }
     }
@@ -1243,6 +1533,24 @@ class MainViewModel(
             throw cancelled
         } catch (_: Exception) {
             // Keep the most recent status if the panel is temporarily unreachable.
+        }
+    }
+
+    private suspend fun stageManagedActivation(content: String, group: String, skipInvalidSetupLinks: Boolean = false): Int {
+        val (setup, ordinary) = withContext(defaultDispatcher) { AetherSetupLink.splitImport(content) }
+        return withContext(ioDispatcher) {
+            val ordinaryCount = if (ordinary.isBlank()) 0 else dataSource.importFreeProfiles(ordinary, group)
+            val setupCount = when {
+                setup.isEmpty() -> 0
+                uiState.value.homeSetup == HomeSetup.CHOOSE_CONFIG ->
+                    quickAether.stageHomeSubscriptionLinks(setup, group, homeSetupRoutes, skipInvalidSetupLinks) ?: return@withContext 0
+                quickAether.stageSubscriptionLinks(setup, group, emptyList()) -> setup.size
+                else -> 0
+            }
+            if (skipInvalidSetupLinks && setupCount < setup.size) {
+                LogUtil.w(AppConfig.TAG, "Free config import skipped ${setup.size - setupCount} invalid links")
+            }
+            ordinaryCount + setupCount
         }
     }
 
@@ -1310,8 +1618,10 @@ class MainViewModel(
 
     private fun importConfigViaSub(subId: String) {
         if (proGroupNumber(subId) > 0) { importProSubscription(groupId = subId); return }
-        if (subId == AppConfig.ANDROMEDA_SUBSCRIPTION_ID) { importFreeConfiguration(); return }
+        if (subId == AppConfig.ANDROMEDA_SUBSCRIPTION_ID) { importFreeConfiguration(showUpdateResult = true); return }
         launchLoading {
+            if (!prepareDirectOperation()) return@launchLoading
+            _uiState.update { it.copy(endpointRefreshResults = emptyMap()) }
             withContext(ioDispatcher) {
                 try {
                     val result = if (subId.isEmpty()) {
@@ -1337,6 +1647,7 @@ class MainViewModel(
                             toast(dataSource.getString(R.string.title_update_subscription_result, result.configCount, result.successCount, result.failureCount, result.skipCount))
                     }
                     if (result.configCount > 0) {
+                        _uiState.update { it.copy(endpointRefreshResults = result.updatedGuids.associateWith { true }) }
                         setupGroupTab(forceRefresh = true)
                         refreshSelectedGuid()
                     }
@@ -1494,6 +1805,7 @@ class MainViewModel(
             dataSource.setSelectedSubscriptionId(id)
             _uiState.update { it.copy(selectedGroupId = id) }
         }
+        syncSelectedConnectionPolicy(id)
         selectedGroupLoadJob?.cancel()
         selectedGroupLoadJob = viewModelScope.launch(ioDispatcher) {
             try {
@@ -1737,7 +2049,8 @@ class MainViewModel(
     }
 
     fun testCurrentServerRealPing() {
-        if (!uiState.value.isRunning) return
+        val state = uiState.value
+        if (!state.isRunning || state.status is MainStatus.Connecting || testRequests.isCurrentTestPending) return
         val requestId = testRequests.beginCurrent()
         _uiState.update { it.copy(isTesting = true, status = MainStatus.Testing) }
         dataSource.testCurrentServerRealPing(requestId)
@@ -1745,8 +2058,9 @@ class MainViewModel(
 
     private suspend fun prepareDirectOperation(): Boolean {
         val stopped = com.v2ray.ang.core.AetherScanner.prepareNetwork(
-            converterContext, ownServiceRunning = uiState.value.isRunning,
+            converterContext, stopOwnService = true,
         ) && kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+            if (uiState.value.isRunning) dataSource.queryServiceState()
             while (uiState.value.isRunning) kotlinx.coroutines.delay(100)
             true
         } == true
@@ -1785,14 +2099,27 @@ class MainViewModel(
     }
 
     // ---------- Running state ----------
-    private fun updateRunningState(running: Boolean, clearTestingText: Boolean = true) {
-        if (!running || clearTestingText) testRequests.invalidateCurrent()
+    private fun updateRunningState(
+        running: Boolean,
+        clearTestingText: Boolean = true,
+        profile: com.v2ray.ang.dto.ConnectedProfile? = null,
+    ) {
+        if (!running || clearTestingText || profile?.guid != uiState.value.connectedProfile?.guid) {
+            testRequests.invalidateCurrent()
+        }
         _uiState.update { state ->
             state.copy(
                 isRunning = running,
+                connectedProfile = profile,
                 isTesting = testRequests.isTesting,
-                status = runningStatus(state.status, state.isRunning, running, clearTestingText)
+                status = runningStatus(state.status, state.isRunning, running, clearTestingText),
+                aetherRouteDiagnostics = state.aetherRouteDiagnostics?.takeIf {
+                    running || it.outcome == AetherRouteDiagnostics.Outcome.FAILED
+                },
             )
+        }
+        if (profile != null) {
+            viewModelScope.launch(ioDispatcher) { refreshManagedSchedules(listOf(profile.groupId)) }
         }
     }
 
@@ -1835,6 +2162,10 @@ class MainViewModel(
                 settledWhenRead < shownMoves || !filteredAsSearched -> ReadingFate.READ_AGAIN
                 else -> ReadingFate.SHOW
             }
+
+        // The request ID comes from a random UUID. Both the ping and IP broadcasts share it.
+        internal fun aetherDisplayDelay(requestId: String): Long =
+            50L + Math.floorMod(requestId.hashCode(), 61)
 
         /**
          * The status after a running or stopped signal. A test text survives a repeated signal

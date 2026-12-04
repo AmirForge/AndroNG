@@ -1,5 +1,7 @@
 package com.v2ray.ang.core
 
+import java.io.File
+
 /**
  * What is left to do once [CoreServiceManager] has reloaded the core after a network handover.
  *
@@ -29,7 +31,23 @@ internal enum class ReloadOutcome {
      */
     RELEASE_CORES;
 
+    internal data class RetainedAetherRoute(val core: AetherCore, val keys: File)
+
     companion object {
+        /**
+         * A confirmed refresh owns its endpoint and identity together. An unchanged profile keeps
+         * both on reload, including repeated handovers. A rebuilt or edited profile uses its own core.
+         */
+        internal fun retainAetherRoute(
+            configured: AetherCore?,
+            previousConfigured: AetherCore?,
+            active: AetherCore?,
+            activeKeys: File?,
+        ): RetainedAetherRoute? {
+            if (configured == null || configured != previousConfigured || active == null || activeKeys == null) return null
+            return RetainedAetherRoute(active.copy(alternatives = emptyList()), activeKeys)
+        }
+
 
         /**
          * [coreRunning] is whether Xray runs once the reload is over; [stoppedMeanwhile] is whether
@@ -64,6 +82,9 @@ internal enum class ReloadOutcome {
          * the monitor and a new start brings its own; either way what runs next is not the reload's to start.
          */
         fun goesOn(askedBy: Any, current: Any?): Boolean = current === askedBy
+
+        fun ownsRouteSwitch(generation: Long, pendingGeneration: Long?, currentGeneration: Long, sameSession: Boolean): Boolean =
+            sameSession && pendingGeneration == generation && currentGeneration == generation
 
         /**
          * Whether a network handover seen by [askedBy] reloads the service: only while [askedBy] is still [current], the

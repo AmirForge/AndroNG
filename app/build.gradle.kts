@@ -8,19 +8,14 @@ plugins {
 
 val controlPanelUrl = providers.gradleProperty("controlPanelUrl")
     .orElse("https://v2meda-control.andro-meda.workers.dev").get().trim().trimEnd('/')
+val multiAbiRelease = providers.gradleProperty("multiAbiRelease").map(String::toBoolean).getOrElse(false)
+
 if (controlPanelUrl.isNotEmpty()) {
     val endpoint = URI(controlPanelUrl)
     require(endpoint.scheme == "https" && endpoint.host != null && endpoint.userInfo == null &&
         endpoint.rawQuery == null && endpoint.rawFragment == null && endpoint.rawPath.isNullOrEmpty()) {
         "controlPanelUrl must be the HTTPS origin of the Cloudflare Worker"
     }
-}
-
-val availableAbis = setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
-val releaseAbis = providers.gradleProperty("releaseAbis")
-    .orElse(availableAbis.joinToString(",")).get().split(',').map(String::trim).distinct()
-require(releaseAbis.isNotEmpty() && releaseAbis.all { it in availableAbis }) {
-    "releaseAbis must contain supported Android CPU architectures"
 }
 
 android {
@@ -31,20 +26,23 @@ android {
         applicationId = "com.v2meda.android"
         minSdk = 28
         targetSdk = 36
-        versionCode = 778
-        versionName = "1.6.0"
+        versionCode = 793
+        versionName = "1.7.0"
+        if (!multiAbiRelease) ndk { abiFilters.add("arm64-v8a") }
 
         buildConfigField("String", "DISTRIBUTION", "\"v2meda\"")
         buildConfigField("String", "CONTROL_PANEL_URL", "\"$controlPanelUrl\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include(*releaseAbis.toTypedArray())
-            isUniversalApk = true
+    if (multiAbiRelease) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+                isUniversalApk = true
+            }
         }
     }
 
@@ -125,6 +123,10 @@ android {
     }
 }
 
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    variant.outputs.forEach { it.versionCode.set(785) }
+}
+
 dependencies {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
 
@@ -147,6 +149,7 @@ dependencies {
     implementation(libs.mmkv.static)
     implementation(libs.gson)
     implementation(libs.okhttp)
+    implementation(libs.maxmind.db)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.core)

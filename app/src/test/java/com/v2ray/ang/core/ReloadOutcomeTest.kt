@@ -2,10 +2,41 @@ package com.v2ray.ang.core
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
 
 class ReloadOutcomeTest {
+    @Test
+    fun `only the current route switch can restart or restore the VPN`() {
+        assertTrue(ReloadOutcome.ownsRouteSwitch(8, 8, 8, sameSession = true))
+        assertFalse(ReloadOutcome.ownsRouteSwitch(8, null, 8, sameSession = true))
+        assertFalse(ReloadOutcome.ownsRouteSwitch(8, 8, 9, sameSession = true))
+        assertFalse(ReloadOutcome.ownsRouteSwitch(8, 9, 9, sameSession = true))
+        assertFalse(ReloadOutcome.ownsRouteSwitch(8, 8, 8, sameSession = false))
+    }
+
+    @Test
+    fun `handover keeps the confirmed endpoint and its key on consecutive reloads`() {
+        val configured = AetherCore(listOf("--peer", "192.0.2.1:443"))
+        val confirmed = AetherCore(listOf("--peer", "192.0.2.2:443"), alternatives = listOf(configured.arguments))
+        val keys = File("aether-refresh-1")
+        val first = requireNotNull(ReloadOutcome.retainAetherRoute(configured.copy(), configured, confirmed, keys))
+        val next = requireNotNull(ReloadOutcome.retainAetherRoute(configured, configured, first.core, first.keys))
+        assertEquals(confirmed.arguments, next.core.arguments)
+        assertTrue(next.core.alternatives.isEmpty())
+        assertEquals(keys, next.keys)
+    }
+
+    @Test
+    fun `a newly edited config or an unconfirmed route uses the regular startup path`() {
+        val configured = AetherCore(listOf("--peer", "192.0.2.1:443"))
+        val edited = AetherCore(listOf("--peer", "192.0.2.3:443"))
+        val confirmed = AetherCore(listOf("--peer", "192.0.2.2:443"))
+        assertNull(ReloadOutcome.retainAetherRoute(edited, configured, confirmed, File("aether-refresh-1")))
+        assertNull(ReloadOutcome.retainAetherRoute(configured, configured, confirmed, null))
+    }
 
     @Test
     fun aReloadThatBroughtXrayBackLeavesTheServiceRunning() {

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connection_diagnostics_title">تشخیص شبکه و مسیر</string>
+    <string name="connection_diagnostics_network">شبکهٔ مستقیم</string>
+    <string name="connection_diagnostics_unknown_network">شبکه ناشناخته</string>
+    <string name="connection_diagnostics_route">مسیر</string>
+    <string name="connection_diagnostics_saved">مسیر ذخیره‌شده</string>
+    <string name="connection_diagnostics_standard">مسیر عادی</string>
+    <string name="connection_diagnostics_fallback">مسیر عادی · جایگزین</string>
+    <string name="connection_diagnostics_pending">در حال بررسی ترافیک تونل…</string>
+    <string name="connection_diagnostics_verified">ترافیک از تونل رد شد</string>
+    <string name="connection_diagnostics_verified_with_time">ترافیک از تونل رد شد · %1$d میلی‌ثانیه</string>
+    <string name="connection_diagnostics_failed">تأیید ترافیک تونل ناموفق بو</string>
+    <string name="connection_diagnostics_network_and_asn">%1$s · AS%2$d</string>
+    <string name="connection_diagnostics_asn">AS%1$d</string>
+</resources>

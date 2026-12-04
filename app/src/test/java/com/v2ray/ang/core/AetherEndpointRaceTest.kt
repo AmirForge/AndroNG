@@ -113,6 +113,59 @@ class AetherEndpointRaceTest {
     }
 
     @Test
+    fun `a SOCKS greeting alone cannot win when traffic validation is required`() {
+        val allStarted = CountDownLatch(2)
+        val rejected = CountDownLatch(1)
+        val won = CountDownLatch(1)
+        val winner = AtomicInteger(-1)
+        val race = AetherEndpointRace(
+            listenPort = freePort(),
+            commands = listOf(listOf("reject"), listOf("accept")),
+            startProcess = { _, port -> NativeServer(port, allStarted, 0).also { allStarted.countDown() } },
+            onOutput = {},
+            onFailure = { throw AssertionError(it) },
+            onWinner = { winner.set(it); won.countDown() },
+            onExit = { fail("winner exited") },
+            validate = { command, _ ->
+                if (command.single() == "reject") {
+                    rejected.countDown()
+                    false
+                } else {
+                    rejected.await(5, TimeUnit.SECONDS)
+                }
+            },
+        )
+        race.use {
+            it.start()
+            assertTrue(won.await(5, TimeUnit.SECONDS))
+            assertEquals(1, winner.get())
+        }
+    }
+
+    @Test
+    fun `unresponsive saved endpoints finish the race so its caller can scan once`() {
+        val neverReady = CountDownLatch(1)
+        val failed = CountDownLatch(1)
+        val processes = ConcurrentHashMap.newKeySet<NativeServer>()
+        val race = AetherEndpointRace(
+            listenPort = freePort(),
+            commands = listOf(listOf("one"), listOf("two")),
+            startProcess = { _, port -> NativeServer(port, neverReady, 0).also { processes += it } },
+            onOutput = {},
+            onFailure = { throw AssertionError(it) },
+            onWinner = { fail("a stalled candidate must not win") },
+            onExit = { failed.countDown() },
+            timeoutMs = 200,
+        )
+        race.use {
+            it.start()
+            assertTrue(failed.await(5, TimeUnit.SECONDS))
+            assertEquals(2, processes.size)
+            assertTrue(processes.none { process -> process.isAlive })
+        }
+    }
+
+    @Test
     fun `all failed launches report one failure and release the front port`() {
         val exited = CountDownLatch(1)
         val exits = AtomicInteger()

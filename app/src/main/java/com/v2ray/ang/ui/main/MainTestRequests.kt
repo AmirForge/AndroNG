@@ -8,13 +8,14 @@ internal class MainTestRequests {
 
     private var current: String? = null
 
-    // v2meda: the current request whose delay came in while its IP lookup may still answer, see answerCurrent.
+    // The current request whose delay arrived while its IP lookup can still answer.
     private var answered: String? = null
     var bulk: Bulk? = null
         private set
+    val isCurrentTestPending: Boolean get() = current != null
     val isTesting: Boolean get() = current != null || bulk != null
 
-    fun beginCurrent(): String = UUID.randomUUID().toString().also {
+    fun beginCurrent(id: String = UUID.randomUUID().toString()): String = id.also {
         current = it
         answered = null
     }
@@ -26,11 +27,11 @@ internal class MainTestRequests {
     }
 
     /**
-     * v2meda: whether a reply belongs to the current request. The service answers it twice, the delay and then
-     * the IP lookup: the first completes the request, the second is taken too, and a reply to any other request
-     * is refused.
+     * An IP-only reply can arrive before the delay. Only the delay ends the testing state.
+     * The IP can also enrich the answered request until it is superseded.
      */
-    fun answerCurrent(id: String): Boolean {
+    fun answerCurrent(id: String, delayPending: Boolean = false): Boolean {
+        if (delayPending) return id == current
         if (completeCurrent(id)) {
             answered = id
             return true

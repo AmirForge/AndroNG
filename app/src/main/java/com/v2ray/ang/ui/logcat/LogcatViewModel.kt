@@ -39,7 +39,9 @@ class LogcatViewModel(application: Application) : BaseViewModel(application) {
                 lst.add("-s")
                 lst.add("GoLog,${AppConfig.ANG_PACKAGE},AndroidRuntime,System.err")
                 val process = Runtime.getRuntime().exec(lst.toTypedArray())
-                val allText = process.inputStream.bufferedReader().use { it.readLines() }.reversed()
+                val allText = process.inputStream.bufferedReader().useLines { lines ->
+                    lines.map(::redactLogAddresses).toList().asReversed()
+                }
 
                 logsetsAll.clear()
                 logsetsAll.addAll(allText)

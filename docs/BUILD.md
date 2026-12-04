@@ -54,13 +54,13 @@ RUSTUP_TOOLCHAIN=1.100.0 bash scripts/build-aether.sh
 ## Build APKs
 
 ```bash
-bash gradlew --no-daemon :app:assembleRelease
+bash gradlew --no-daemon -PmultiAbiRelease=true :app:assembleRelease
 ```
 
 Windows can assemble the Android project with `gradlew.bat` after native inputs
 have been built and placed under `app/libs/`. APK outputs are in
-`app/build/outputs/apk/release/`. To limit architectures, pass
-`-PreleaseAbis=arm64-v8a` or another comma-separated subset.
+`app/build/outputs/apk/release/`. Omit `-PmultiAbiRelease=true` for a single
+ARM64 APK. Set `-PcontrolPanelUrl` when building for a specific deployment.
 
 If a primary Maven endpoint is unavailable, add
 `-I scripts/repository-fallbacks.gradle`.

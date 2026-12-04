@@ -1,10 +1,39 @@
 package com.v2ray.ang
 
+import com.v2ray.ang.dto.UrlContentRequest
 import com.v2ray.ang.util.HttpUtil
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 class HttpUtilTest {
+
+    @Test
+    fun `one successful proxy response completes the delay measurement`() = runTest {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { proxy ->
+            proxy.soTimeout = 2_500
+            val exchange = FutureTask {
+                proxy.accept().use { socket ->
+                    socket.soTimeout = 2_500
+                    val input = socket.getInputStream().bufferedReader()
+                    val requestLine = input.readLine()
+                    while (!input.readLine().isNullOrEmpty()) Unit
+                    socket.getOutputStream().write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".toByteArray())
+                    requestLine
+                }
+            }
+            Thread(exchange, "local-proxy-test").apply { isDaemon = true }.start()
+            val url = "http://example.invalid/generate_204"
+            val delay = HttpUtil.measureLocalProxyDelay(UrlContentRequest(url, timeout = 2_500, httpPort = proxy.localPort))
+            assertTrue(delay > 0)
+            assertEquals("GET $url HTTP/1.1", exchange.get(3, TimeUnit.SECONDS))
+        }
+    }
 
     @Test
     fun testIdnToASCII() {

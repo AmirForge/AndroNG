@@ -509,17 +509,17 @@ class ServerUiStateTest {
     }
 
     @Test
-    fun theFingerprintStartsAsChromesAndIsStoredAsChosen() {
+    fun theFingerprintStartsAsChrome120AndIsStoredAsChosen() {
         val state = ServerUiState.from(ProfileItem.create(EConfigType.AETHER))
-        assertEquals(AetherFingerprint.CHROME.type, state.aetherFingerprint)
+        assertEquals(AetherFingerprint.CHROME_120.type, state.aetherFingerprint)
 
         state.aetherFingerprint = AetherFingerprint.GO.type
         val stored = state.toProfileItem(ProfileItem.create(EConfigType.AETHER))
         assertEquals("go", stored.aetherFingerprint)
         assertEquals("go", ServerUiState.from(stored).aetherFingerprint)
 
-        // A value no build wrote reads as Chrome's.
-        assertEquals("chrome", ServerUiState.from(stored.copy(aetherFingerprint = "lynx")).aetherFingerprint)
+        // Unknown values use the profile default.
+        assertEquals("chrome-120", ServerUiState.from(stored.copy(aetherFingerprint = "lynx")).aetherFingerprint)
     }
 
     @Test

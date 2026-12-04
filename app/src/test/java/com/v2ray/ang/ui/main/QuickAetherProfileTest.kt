@@ -5,12 +5,14 @@ import com.v2ray.ang.core.AetherIdentity
 import com.v2ray.ang.core.AetherKey
 import com.v2ray.ang.core.AetherKeys
 import com.v2ray.ang.core.AetherScanResult
+import com.v2ray.ang.core.AetherScanner
 import com.v2ray.ang.core.CoreConfigContextBuilder
 import com.v2ray.ang.dto.AetherEndpoint
 import com.v2ray.ang.dto.entities.ProfileEntry
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.AetherKeyKind
 import com.v2ray.ang.enums.AetherProtocol
+import com.v2ray.ang.enums.AetherScanMode
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.fmt.AetherFmt
 import com.v2ray.ang.fmt.AetherSetupLink
@@ -38,6 +40,7 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import java.util.Base64
+import java.util.concurrent.TimeUnit
 
 class QuickAetherProfileTest {
     private val keys = mock<AetherKeysSource>()
@@ -45,6 +48,33 @@ class QuickAetherProfileTest {
     private val profiles = mock<ProfileEditorSource>()
     private val creator = QuickAetherProfile(keys, editor, profiles)
     private val endpoint = AetherEndpoint("2001:db8::1", 8443)
+    private val ipv4Endpoint = AetherEndpoint("192.0.2.1", 443)
+
+    @Test
+    fun `home setup obtains missing MASQUE keys before looking for five routes`() = runTest {
+        readyToScan()
+        whenever(editor.missingKeys(any())).thenReturn(listOf("missing"))
+        val result = AetherScanResult(ipv4Endpoint)
+        whenever(editor.scanForHomeSetup(any())).thenReturn(listOf(result))
+
+        assertEquals(listOf(AetherScanner.encode(result)), creator.prepareHomeSetup())
+        inOrder(keys, editor).apply {
+            verify(keys).renew(eq(AetherKeyKind.MASQUE), any(), any(), any())
+            verify(editor).scanForHomeSetup(argThat { aetherProtocol == "masque" && aetherEndpointCount == 5 })
+        }
+    }
+
+    @Test
+    fun `home setup keeps the session alone and reports no routes when its scan fails`() = runTest {
+        readyToScan()
+        whenever(editor.activeSession()).thenReturn(AetherSession(AetherProtocol.MASQUE), null)
+        whenever(editor.scanForHomeSetup(any())).thenReturn(emptyList())
+
+        assertNull(creator.prepareHomeSetup())
+        verify(editor, org.mockito.kotlin.never()).scanForHomeSetup(any())
+        assertNull(creator.prepareHomeSetup())
+        verify(editor).scanForHomeSetup(any())
+    }
 
     @Test
     fun `a single scanned UDP endpoint stores HTTP3 as the connection transport`() = runTest {
@@ -225,6 +255,21 @@ class QuickAetherProfileTest {
     }
 
     @Test
+    fun `bad free link does not prevent staging the valid configs`() = runTest {
+        val stored = mutableListOf<ProfileItem>()
+        val importer = QuickAetherProfile(keys, editor, profiles, storeImported = { stored.add(it) })
+        val invalid = "andro://invalid"
+        val links = listOf(setupLink("First"), invalid, setupLink("Last"))
+
+        assertFalse(importer.stageSubscriptionLinks(links, "pro", emptyList()))
+        assertTrue(stored.isEmpty())
+        assertEquals(2, importer.stageHomeSubscriptionLinks(links, "_andromeda_free", emptyList(), skipInvalid = true))
+        assertEquals(listOf("First", "Last"), stored.map { it.remarks })
+        assertTrue(stored.all { it.subscriptionId == "_andromeda_free" && it.aetherSetupPending == true })
+        assertEquals(0, importer.stageHomeSubscriptionLinks(listOf(invalid), "_andromeda_free", emptyList(), skipInvalid = true))
+    }
+
+    @Test
     fun `profiles with removed connection modes are not imported`() = runTest {
         val profile = ProfileItem.create(EConfigType.AETHER).apply {
             remarks = "Tor only"
@@ -274,7 +319,7 @@ class QuickAetherProfileTest {
         }
         whenever(profiles.loadProfile("guid")).thenReturn(original)
         readyToScan()
-        whenever(editor.scan(any(), any())).thenReturn(AetherScanResult(endpoint))
+        whenever(editor.scanForCardRefresh(any(), any())).thenReturn(AetherScanResult(endpoint))
         var saved: ProfileItem? = null
         val refresher = QuickAetherProfile(keys, editor, profiles, storeRefreshed = { guid, snapshot, updated ->
             assertEquals("guid", guid)
@@ -287,12 +332,16 @@ class QuickAetherProfileTest {
         assertNull(refresher.refresh("guid", progress::add))
         assertEquals(listOf(R.string.aether_import_progress_working, R.string.aether_progress_saving), progress)
         verify(keys, org.mockito.kotlin.never()).renew(any(), any(), any(), any())
-        verify(editor).scan(any(), any())
+        verify(editor).scanForCardRefresh(any(), any())
         assertEquals("162.159.199.186", original.server)
         assertEquals(endpoint.host, saved?.server)
         assertEquals(endpoint.port.toString(), saved?.serverPort)
-        assertEquals("balanced", saved?.aetherScanMode)
-        assertEquals(original, saved?.copy(server = original.server, serverPort = original.serverPort, description = original.description, aetherScanMode = original.aetherScanMode))
+        assertEquals(original.aetherScanMode, saved?.aetherScanMode)
+        assertEquals("v6", saved?.aetherIpVersion)
+        assertEquals(original, saved?.copy(
+            server = original.server, serverPort = original.serverPort, description = original.description,
+            aetherScanMode = original.aetherScanMode, aetherIpVersion = original.aetherIpVersion,
+        ))
     }
 
     @Test
@@ -318,19 +367,18 @@ class QuickAetherProfileTest {
     fun `refresh reports a rejected write after a successful scan`() = runTest {
         whenever(profiles.loadProfile("guid")).thenReturn(ProfileItem.create(EConfigType.AETHER))
         readyToScan()
-        whenever(editor.scan(any(), any())).thenReturn(AetherScanResult(endpoint))
+        whenever(editor.scanForCardRefresh(any(), any())).thenReturn(AetherScanResult(endpoint))
         val refresher = QuickAetherProfile(keys, editor, profiles, storeRefreshed = { _, _, _ -> false })
 
         assertEquals(R.string.toast_failure, refresher.refresh("guid") {})
     }
 
     @Test
-    fun `long refresh renews only MASQUE and saves exactly five Ironclad endpoints`() = runTest {
+    fun `lightning renews only MASQUE and requests three turbo endpoints`() = runTest {
         val original = ProfileItem.create(EConfigType.AETHER).copy(aetherProtocol = "masque", subscriptionId = "group")
         whenever(profiles.loadProfile("guid")).thenReturn(original)
         readyToScan()
-        val candidates = (1..5).map { "192.0.2.$it:443" }
-        whenever(editor.scan(any(), any())).thenReturn(AetherScanResult(endpoint, candidates = candidates))
+        whenever(editor.scanFromLightning(any())).thenReturn(AetherScanResult(endpoint))
         var saved: ProfileItem? = null
         val refresher = QuickAetherProfile(keys, editor, profiles, storeRefreshed = { _, snapshot, updated ->
             assertEquals(original, snapshot)
@@ -340,18 +388,18 @@ class QuickAetherProfileTest {
         assertNull(refresher.refresh("guid", true) {})
         inOrder(keys, editor).apply {
             verify(keys).renew(eq(AetherKeyKind.MASQUE), any(), any(), any())
-            verify(editor).scan(argThat { aetherEndpointCount == 5 && aetherScanMode == "ironclad" }, any())
+            verify(editor).scanFromLightning(argThat { aetherEndpointCount == 3 && aetherScanMode == "turbo" })
         }
-        assertEquals(candidates, saved?.aetherEndpoints)
+        assertEquals(listOf(AetherScanner.encode(AetherScanResult(endpoint))), saved?.aetherEndpoints)
         assertEquals("group", saved?.subscriptionId)
         assertNull(original.aetherEndpointCount)
     }
 
     @Test
-    fun `deep refresh accepts one healthy endpoint when a full batch is unavailable`() = runTest {
+    fun `lightning accepts one verified endpoint when a full batch is unavailable`() = runTest {
         whenever(profiles.loadProfile("guid")).thenReturn(ProfileItem.create(EConfigType.AETHER))
         readyToScan()
-        whenever(editor.scan(any(), any())).thenReturn(AetherScanResult(endpoint, candidates = listOf("192.0.2.1:443")))
+        whenever(editor.scanFromLightning(any())).thenReturn(AetherScanResult(endpoint, candidates = listOf("192.0.2.1:443")))
         var saved: ProfileItem? = null
         val refresher = QuickAetherProfile(keys, editor, profiles, storeRefreshed = { _, _, updated -> saved = updated; true })
         assertNull(refresher.refresh("guid", true) {})
@@ -364,7 +412,17 @@ class QuickAetherProfileTest {
         whenever(editor.missingKeys(any())).thenReturn(listOf("masque.json"))
         assertEquals(R.string.aether_scan_failed, creator.refresh("guid") {})
         verifyNoInteractions(keys)
-        verify(editor, org.mockito.kotlin.never()).scan(any(), any())
+        verify(editor, org.mockito.kotlin.never()).scanForProfileAction(any(), any())
+    }
+
+    @Test
+    fun `card refresh does not prepare or scan after spending its budget`() = runTest {
+        whenever(profiles.loadProfile("guid")).thenReturn(ProfileItem.create(EConfigType.AETHER))
+        val refresher = QuickAetherProfile(keys, editor, profiles, prepareScanNetwork = { error("Deadline expired") })
+        val started = System.nanoTime() - TimeUnit.SECONDS.toNanos(16)
+
+        assertEquals(R.string.aether_scan_failed, refresher.refresh("guid", rebuild = false, startedNanos = started) {})
+        verifyNoInteractions(keys, editor)
     }
 
     @Test
@@ -419,24 +477,79 @@ class QuickAetherProfileTest {
     }
 
     @Test
-    fun `normal refresh after a bolt always scans balanced without replacing keys`() = runTest {
+    fun `new Pro activation uses verified route scan and saves the ranked winner in the staged group`() = runTest {
+        val original = ProfileItem.create(EConfigType.AETHER).copy(
+            aetherProtocol = "masque", aetherTransport = "h2", subscriptionId = "pro", aetherSetupPending = true,
+        )
+        whenever(profiles.loadProfile("fresh")).thenReturn(original)
+        readyToScan()
+        whenever(editor.scanForProfileAction(any(), eq(true))).thenReturn(AetherScanResult(endpoint))
+        val quick = QuickAetherProfile(keys, editor, profiles, storeBatchRefreshed = { updates ->
+            val (before, after) = updates.getValue("fresh")
+            assertEquals(original, before)
+            assertEquals("pro", after.subscriptionId)
+            assertEquals(endpoint.host, after.server)
+            assertNull(after.aetherSetupPending)
+            true
+        })
+        assertEquals(true, quick.verifyProEndpoints(setOf("fresh")) {})
+        verify(editor).scanForProfileAction(eq(original), eq(true))
+    }
+
+    @Test
+    fun `first activation applies compatible prepared routes without keys or scans`() = runTest {
+        val group = "_andromeda_free"
+        val links = listOf(setupLink("MASQUE", count = 2), setupLink("WireGuard", protocol = "wg"))
+        val routes = listOf(
+            AetherScanResult(ipv4Endpoint, transport = com.v2ray.ang.enums.AetherTransport.HTTP2),
+            AetherScanResult(AetherEndpoint("192.0.2.2", 443), transport = com.v2ray.ang.enums.AetherTransport.HTTP2),
+        )
+        val stored = mutableListOf<ProfileItem>()
+        val importer = QuickAetherProfile(keys, editor, profiles, storeImported = { stored.add(it) })
+
+        assertEquals(2, importer.stageHomeSubscriptionLinks(links, group, routes, skipInvalid = true))
+        assertEquals(ipv4Endpoint.host, stored.first().server)
+        assertEquals(routes.map(AetherScanner::encode), stored.first().aetherEndpoints)
+        assertFalse(stored.first().aetherSetupPending == true)
+        assertTrue(stored.last().aetherSetupPending == true)
+        verifyNoInteractions(keys, editor)
+    }
+
+    @Test
+    fun `first activation stores the prepared carrier only when the profile allows it`() = runTest {
+        val links = listOf(setupLink("Both", network = "tcp+udp"), setupLink("TCP only", network = "tcp"))
+        val route = AetherScanResult(ipv4Endpoint, transport = com.v2ray.ang.enums.AetherTransport.HTTP3)
+        val stored = mutableListOf<ProfileItem>()
+        val importer = QuickAetherProfile(keys, editor, profiles, storeImported = { stored.add(it) })
+
+        assertEquals(2, importer.stageHomeSubscriptionLinks(links, "_andromeda_free", listOf(route), skipInvalid = true))
+        assertEquals(ipv4Endpoint.host, stored.first().server)
+        assertEquals("h3", stored.first().aetherTransport)
+        assertFalse(stored.first().aetherSetupPending == true)
+        assertTrue(stored.last().aetherSetupPending == true)
+        verifyNoInteractions(keys, editor)
+    }
+
+    @Test
+    fun `normal refresh after a bolt uses one verified route without replacing keys`() = runTest {
         val old = ProfileItem.create(EConfigType.AETHER).copy(aetherScanMode = "ironclad", aetherEndpointCount = 5)
         whenever(profiles.loadProfile("card")).thenReturn(old)
         readyToScan()
-        whenever(editor.scan(any(), any())).thenReturn(AetherScanResult(endpoint))
+        whenever(editor.scanForCardRefresh(any(), any())).thenReturn(AetherScanResult(endpoint))
         val refresher = QuickAetherProfile(keys, editor, profiles, storeRefreshed = { _, _, updated ->
-            assertEquals("balanced", updated.aetherScanMode)
+            assertEquals("ironclad", updated.aetherScanMode)
+            assertEquals(1, updated.aetherEndpoints?.size)
             assertEquals(5, updated.aetherEndpointCount)
             true
         })
         assertNull(refresher.refresh("card") {})
-        verify(editor).scan(argThat { aetherScanMode == "balanced" }, any())
+        verify(editor).scanForCardRefresh(argThat { aetherScanMode == "ironclad" }, any())
         verifyNoInteractions(keys)
         assertEquals("ironclad", old.aetherScanMode)
     }
 
     @Test
-    fun `global refresh scans each pool once and commits preserved profiles together`() = runTest {
+    fun `global refresh scans each pool once and preserves profiles`() = runTest {
         readyToScan()
         val originals = (1..4).associate { i -> "$i" to ProfileItem.create(EConfigType.AETHER).copy(
             remarks = "card-$i", aetherProtocol = if (i < 4) "masque" else "wg",
@@ -444,31 +557,46 @@ class QuickAetherProfileTest {
         ) }
         originals.forEach { (guid, profile) -> whenever(profiles.loadProfile(guid)).thenReturn(profile) }
         whenever(profiles.loadProfile("ordinary")).thenReturn(ProfileItem.create(EConfigType.VLESS))
-        whenever(editor.scan(any(), any())).thenReturn(AetherScanResult(endpoint))
+        val scanner = object : AetherEditorSource by editor {
+            override suspend fun scanReferences(profiles: List<ProfileItem>, onResult: suspend (Int, AetherScanResult?) -> Unit) {
+                assertEquals(2, profiles.size)
+                profiles.indices.forEach { onResult(it, AetherScanResult(ipv4Endpoint)) }
+            }
+        }
         var commits = 0
-        val refresher = QuickAetherProfile(keys, editor, profiles, storeBatchRefreshed = { updates ->
+        val updated = linkedSetOf<String>()
+        val refresher = QuickAetherProfile(keys, scanner, profiles, storeBatchRefreshed = { updates ->
             commits++
-            assertEquals(originals.keys, updates.keys)
+            updated += updates.keys
             updates.forEach { (guid, pair) ->
                 assertEquals(originals[guid], pair.first)
                 assertEquals(pair.first.remarks, pair.second.remarks)
                 assertEquals(pair.first.aetherEndpointCount, pair.second.aetherEndpointCount)
-                assertEquals("turbo", pair.second.aetherScanMode)
-                assertEquals("both", pair.second.aetherIpVersion)
-                assertEquals(endpoint.host, pair.second.server)
+                assertEquals(pair.first.aetherScanMode, pair.second.aetherScanMode)
+                assertEquals(ipv4Endpoint.host, pair.second.server)
             }
             true
         })
-        assertEquals(QuickAetherProfile.RefreshResult(originals.keys.toList()), refresher.refreshAll(originals.keys.toList() + "ordinary" + "1") {})
-        assertEquals(1, commits)
-        verify(editor, times(2)).scan(any(), any())
+        val result = refresher.refreshAll(originals.keys.toList() + "ordinary" + "1") {}
+        assertEquals(originals.keys, result.guids.toSet())
+        assertNull(result.error)
+        assertEquals(originals.keys, updated)
+        assertEquals(2, commits)
         verifyNoInteractions(keys)
     }
 
     @Test
     fun `global refresh empty missing keys failed scan rejected write and cancellation do not publish partial updates`() = runTest {
         var commits = 0
-        val refresher = QuickAetherProfile(keys, editor, profiles, storeBatchRefreshed = { commits++; false })
+        var scanResult: AetherScanResult? = null
+        var cancel = false
+        val scanner = object : AetherEditorSource by editor {
+            override suspend fun scanReferences(profiles: List<ProfileItem>, onResult: suspend (Int, AetherScanResult?) -> Unit) {
+                if (cancel) throw kotlinx.coroutines.CancellationException("stop")
+                profiles.indices.forEach { onResult(it, scanResult) }
+            }
+        }
+        val refresher = QuickAetherProfile(keys, scanner, profiles, storeBatchRefreshed = { commits++; false })
         assertEquals(R.string.aether_refresh_none, refresher.refreshAll(emptyList()) {}.error)
         val old = ProfileItem.create(EConfigType.AETHER)
         whenever(profiles.loadProfile("a")).thenReturn(old)
@@ -477,10 +605,10 @@ class QuickAetherProfileTest {
         readyToScan()
         assertEquals(R.string.aether_scan_failed, refresher.refreshAll(listOf("a")) {}.error)
         assertEquals(0, commits)
-        whenever(editor.scan(any(), any())).thenReturn(AetherScanResult(endpoint))
+        scanResult = AetherScanResult(ipv4Endpoint)
         assertEquals(R.string.toast_failure, refresher.refreshAll(listOf("a")) {}.error)
         assertEquals(1, commits)
-        whenever(editor.scan(any(), any())).thenThrow(kotlinx.coroutines.CancellationException("stop"))
+        cancel = true
         var cancelled = false
         try { refresher.refreshAll(listOf("a")) {} } catch (_: kotlinx.coroutines.CancellationException) { cancelled = true }
         assertTrue(cancelled)
@@ -512,43 +640,45 @@ class QuickAetherProfileTest {
 
     @Test
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    fun `global scan ignores per card filters and shares one ninety second pool per protocol`() = runTest {
+    fun `global scan uses one reference per protocol and transport`() = runTest {
         readyToScan()
         val a = ProfileItem.create(EConfigType.AETHER).copy(aetherProtocol = "masque", aetherMasqueSni = "one.example", aetherIpVersion = "4")
         val b = a.copy(aetherMasqueSni = "two.example", aetherScanNetwork = "tcp", aetherScanMode = "ironclad")
         whenever(profiles.loadProfile("a")).thenReturn(a)
         whenever(profiles.loadProfile("b")).thenReturn(b)
         val scanner = object : AetherEditorSource by editor {
-            override suspend fun scanMany(profile: ProfileItem, onOutput: (String) -> Unit, onCandidates: (List<String>) -> Unit): AetherScanResult? {
-                assertEquals("turbo", profile.aetherScanMode)
-                assertEquals("both", profile.aetherIpVersion)
-                assertEquals("tcp+udp", profile.aetherScanNetwork)
-                assertNull(profile.aetherMasqueSni)
-                onCandidates(listOf("h2@192.0.2.1:443"))
-                kotlinx.coroutines.awaitCancellation()
+            override suspend fun scanReferences(profiles: List<ProfileItem>, onResult: suspend (Int, AetherScanResult?) -> Unit) {
+                val reference = profiles.single()
+                assertEquals("balanced", reference.aetherScanMode)
+                assertEquals("v4", reference.aetherIpVersion)
+                assertEquals("udp", reference.aetherScanNetwork)
+                assertNull(reference.aetherMasqueSni)
+                onResult(0, AetherScanResult(endpoint, candidates = listOf("h2@[2001:db8::1]:8443", "h2@192.0.2.1:443")))
             }
         }
         var writes = 0
         val refresh = QuickAetherProfile(keys, scanner, profiles, storeBatchRefreshed = { updates ->
-            writes++; assertEquals(setOf("a", "b"), updates.keys); true
+            writes++
+            assertEquals(setOf("a", "b"), updates.keys)
+            assertTrue(updates.values.all { it.second.server == ipv4Endpoint.host })
+            true
         })
-        val started = testScheduler.currentTime
         assertEquals(2, refresh.refreshAll(listOf("a", "b")) {}.guids.size)
-        assertEquals(15_000L, testScheduler.currentTime - started)
         assertEquals(1, writes)
         verifyNoInteractions(keys)
     }
 
     @Test
-    fun `failed protocol does not discard a healthy protocol and stops at ninety seconds`() = runTest {
+    fun `failed protocol does not discard a healthy protocol`() = runTest {
         readyToScan()
         whenever(profiles.loadProfile("wg")).thenReturn(ProfileItem.create(EConfigType.AETHER).copy(aetherProtocol = "wg"))
         whenever(profiles.loadProfile("masque")).thenReturn(ProfileItem.create(EConfigType.AETHER).copy(aetherProtocol = "masque"))
         val scanner = object : AetherEditorSource by editor {
-            override suspend fun scanMany(profile: ProfileItem, onOutput: (String) -> Unit, onCandidates: (List<String>) -> Unit): AetherScanResult? {
-                if (profile.aetherProtocol == "masque") kotlinx.coroutines.awaitCancellation()
-                assertEquals("udp", profile.aetherScanNetwork)
-                return AetherScanResult(endpoint)
+            override suspend fun scanReferences(profiles: List<ProfileItem>, onResult: suspend (Int, AetherScanResult?) -> Unit) {
+                profiles.forEachIndexed { index, profile ->
+                    val result = AetherScanResult(ipv4Endpoint).takeIf { profile.aetherProtocol == "wg" }
+                    onResult(index, result)
+                }
             }
         }
         val refresh = QuickAetherProfile(keys, scanner, profiles, storeBatchRefreshed = { updates ->
@@ -560,12 +690,106 @@ class QuickAetherProfileTest {
     }
 
     @Test
+    fun `IPv6 radar scan filters candidates and preserves the profile family setting`() = runTest {
+        readyToScan()
+        val profile = ProfileItem.create(EConfigType.AETHER).copy(
+            aetherProtocol = "masque",
+            aetherIpVersion = "both",
+            aetherEndpointCount = 2,
+        )
+        whenever(profiles.loadProfile("masque")).thenReturn(profile)
+        val scanner = object : AetherEditorSource by editor {
+            override suspend fun scanReferences(
+                profiles: List<ProfileItem>,
+                onResult: suspend (Int, AetherScanResult?) -> Unit,
+            ) {
+                assertEquals("v6", profiles.single().aetherIpVersion)
+                onResult(0, AetherScanResult(endpoint, candidates = listOf(
+                    "h2@192.0.2.1:443",
+                    "h2@[2001:db8::1]:443",
+                )))
+            }
+        }
+        val refresh = QuickAetherProfile(keys, scanner, profiles, storeBatchRefreshed = { updates ->
+            val updated = updates.getValue("masque").second
+            assertEquals("both", updated.aetherIpVersion)
+            assertEquals("2001:db8::1", updated.server)
+            assertEquals(listOf("h2@[2001:db8::1]:443"), updated.aetherEndpoints)
+            true
+        })
+        val result = refresh.refreshAll(listOf("masque"), com.v2ray.ang.enums.AetherScanMode.BALANCED, ipv6Only = true) {}
+        assertEquals(listOf("masque"), result.guids)
+        assertNull(result.error)
+    }
+
+    @Test
+    fun `verified radar shares one tested winner and budget across compatible profiles`() = runTest {
+        val profile = ProfileItem.create(EConfigType.AETHER).copy(aetherProtocol = "masque", aetherEndpointCount = 2)
+        whenever(profiles.loadProfile("a")).thenReturn(profile)
+        whenever(profiles.loadProfile("b")).thenReturn(profile.copy(remarks = "another profile"))
+        val winner = checkNotNull(com.v2ray.ang.core.AetherScanner.decode("h2@192.0.2.3:443"))
+        var scans = 0
+        val scanner = object : AetherEditorSource by editor {
+            override fun radarBudgetMs(profile: ProfileItem, verified: Boolean): Long = 30_000
+
+            override suspend fun scanFromRadar(
+                profile: ProfileItem, verified: Boolean, ipv6Only: Boolean, budgetMs: Long,
+            ): AetherScanResult {
+                assertTrue(verified)
+                assertTrue(budgetMs in 1L..22_000L)
+                scans++
+                return winner
+            }
+        }
+        val refresh = QuickAetherProfile(keys, scanner, profiles, storeBatchRefreshed = { updates ->
+            assertEquals(setOf("a", "b"), updates.keys)
+            assertTrue(updates.values.all { it.second.server == "192.0.2.3" })
+            true
+        })
+        val result = refresh.refreshAll(listOf("a", "b"), AetherScanMode.IRONCLAD,
+            startedNanos = System.nanoTime() - TimeUnit.SECONDS.toNanos(8)) {}
+        assertEquals(1, scans)
+        assertEquals(listOf("a", "b"), result.guids)
+        assertNull(result.error)
+    }
+
+    @Test
+    fun `turbo radar counts time already spent preparing and leaves routes alone when out of time`() = runTest {
+        val profile = ProfileItem.create(EConfigType.AETHER).copy(aetherProtocol = "masque")
+        whenever(profiles.loadProfile("a")).thenReturn(profile)
+        val budgets = mutableListOf<Long>()
+        val scanner = object : AetherEditorSource by editor {
+            override fun radarBudgetMs(profile: ProfileItem, verified: Boolean): Long = 15_000
+
+            override suspend fun scanFromRadar(
+                profile: ProfileItem, verified: Boolean, ipv6Only: Boolean, budgetMs: Long,
+            ): AetherScanResult? {
+                assertFalse(verified)
+                budgets += budgetMs
+                return null
+            }
+        }
+        val refresh = QuickAetherProfile(keys, scanner, profiles, storeBatchRefreshed = { error("No verified route") })
+        val partial = refresh.refreshAll(listOf("a"), AetherScanMode.TURBO,
+            startedNanos = System.nanoTime() - TimeUnit.SECONDS.toNanos(8)) {}
+        assertTrue(budgets.single() in 1L..7_000L)
+        assertEquals(listOf("a"), partial.failedGuids)
+
+        val expired = refresh.refreshAll(listOf("a"), AetherScanMode.TURBO,
+            startedNanos = System.nanoTime() - TimeUnit.SECONDS.toNanos(15)) {}
+        assertTrue(expired.guids.isEmpty())
+        assertEquals(1, budgets.size)
+    }
+
+    @Test
     fun `restored profiles request preparation only when protocol identity files are missing`() = runTest {
         whenever(profiles.loadProfile("a")).thenReturn(ProfileItem.create(EConfigType.AETHER))
         whenever(editor.missingKeys(any())).thenReturn(listOf("missing"))
         assertTrue(creator.needsKeys("a"))
         whenever(editor.missingKeys(any())).thenReturn(emptyList())
         assertFalse(creator.needsKeys("a"))
+        whenever(profiles.loadProfile("pending")).thenReturn(ProfileItem.create(EConfigType.AETHER).copy(aetherSetupPending = true))
+        assertTrue(creator.needsKeys("pending"))
         whenever(profiles.loadProfile("other")).thenReturn(ProfileItem.create(EConfigType.VLESS))
         assertFalse(creator.needsKeys("other"))
         assertFalse(creator.needsKeys("removed"))

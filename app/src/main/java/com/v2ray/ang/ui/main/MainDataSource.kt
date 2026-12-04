@@ -19,6 +19,14 @@ interface MainDataSource : Closeable {
     fun setSelectServer(guid: String)
 
     fun getConfirmRemove(): Boolean
+    fun hasSeenHomeCoach(): Boolean = true
+    fun markHomeCoachSeen(): Boolean = false
+    fun usesHomeSetup(): Boolean = false
+    fun readHomeSetupRoutes(): List<String>? = null
+    fun saveHomeSetupRoutes(routes: List<String>): Boolean = false
+    fun getAetherRouteRefresh(): com.v2ray.ang.core.AetherRouteRefresh? = null
+    fun getManagedRouteRefreshSchedule(group: String): com.v2ray.ang.core.ManagedRouteRefreshSchedule? = null
+    fun saveAetherRouteRefresh(value: com.v2ray.ang.core.AetherRouteRefresh): Boolean = false
     fun getDoubleColumnDisplay(): Boolean
     fun isGroupAllDisplayEnabled(): Boolean
 

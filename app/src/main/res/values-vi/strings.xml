@@ -283,6 +283,8 @@
 
     <string name="title_pref_socks_port">Cổng proxy cục bộ</string>
     <string name="title_pref_aether_listen_port">Cổng lắng nghe của Aether</string>
+    <string name="title_pref_aether_fast_connect">Kết nối nhanh Aether</string>
+    <string name="summary_pref_aether_fast_connect">Khi quét Turbo để khởi động MASQUE/HTTP2, dùng đường hầm đầu tiên đã xác minh để truyền dữ liệu.</string>
     <string name="title_pref_enable_local_proxy">Bật proxy cục bộ</string>
     <string name="summary_pref_enable_local_proxy">Khi tắt, proxy SOCKS sẽ không khả dụng nên việc cập nhật đăng ký và các thao tác tương tự không thể dùng proxy</string>
     <string name="title_pref_socks_enable_udp" translatable="false">SOCKS5 UDP</string>
@@ -587,7 +589,8 @@
     <string name="subscription_update_progress">Đang kiểm tra %2$s: %1$s</string>
     <string name="tasker_blurb_start">Khởi động %1$s</string>
     <string name="tasker_blurb_stop">Dừng %1$s</string>
-    <string name="connection_test_empty_message">không có thông tin chi tiết</string>
+    <string name="connection_test_empty_message">Máy chủ kiểm tra không phản hồi</string>
+    <string name="connection_test_ping_unavailable">Đã kết nối · Không đo được ping</string>
     <string name="value_unknown">không xác định</string>
     <string name="aether_lab_protocol">Giao thức</string>
     <string name="aether_lab_transport">Truyền tải</string>
@@ -595,6 +598,18 @@
     <string name="aether_lab_scan_mode">Chế độ quét</string>
     <string name="aether_lab_obfuscation">Làm rối</string>
     <string name="aether_lab_ip_version">Phiên bản IP</string>
+    <string name="aether_scan_ipv6_only">Chỉ IPv6</string>
+    <string name="aether_radar_ipv6_speed_warning">Tránh dùng tùy chọn này nếu các ứng dụng như Instagram chạy chậm hoặc thường xuyên mất kết nối.</string>
+    <string name="aether_radar_fast">Siêu Turbo</string>
+    <string name="aether_radar_ranked">Có kiểm tra</string>
+    <string name="aether_radar_auto_refresh">Tự động làm mới tuyến</string>
+    <string name="aether_radar_interval">%1$d phút</string>
+    <string name="aether_radar_next_refresh">Lần làm mới tiếp theo %1$s</string>
+    <string name="aether_radar_title">Quét điểm cuối</string>
+    <string name="aether_radar_fast_description">Tìm và kiểm tra tuyến trong tối đa %1$d giây.</string>
+    <string name="aether_radar_interval_less">Giảm khoảng thời gian 15 phút</string>
+    <string name="aether_radar_interval_more">Tăng khoảng thời gian 15 phút</string>
+    <string name="aether_radar_ipv6_help">Chỉ dùng trên thiết bị và mạng có hỗ trợ IPv6. Với dữ liệu di động, có thể cần bật IPv6 trong cài đặt APN.</string>
     <string name="aether_lab_exit_final_mask">JSON thô của finalMask cho exit-node, định dạng: { FinalMaskObject }</string>
     <string name="aether_exit_node_freedom">freedom (mặc định)</string>
     <string name="label_numbered">%1$s (%2$d)</string>
@@ -749,7 +764,7 @@
     <string name="title_aether_core">Lõi Aether</string>
     <string name="summary_aether_core">Trình khách WARP của CluvexStudio, đi kèm theo giấy phép AGPL-3.0. Nhấn để mở mã nguồn.</string>
     <string-array name="aether_scan_entries">
-        <item>Siêu tốc</item>
+        <item>Siêu Turbo</item>
         <item>Cân bằng</item>
         <item>Kỹ lưỡng</item>
         <item>Đã xác minh</item>
@@ -869,4 +884,38 @@
     <string name="aether_build_configs">Tạo cấu hình thử nghiệm</string>
     <string name="aether_build_choose_out_rule">Chọn cấu hình OutRule</string>
     <string name="aether_build_no_out_rules">Hãy nhập cấu hình đầu ra được hỗ trợ trước.</string>
+    <string name="home_pro_info">Thông tin Pro</string>
+    <string name="home_pro_code">Mã Pro</string>
+    <string name="home_connected">Đã kết nối</string>
+    <string name="home_pro_download">Tải xuống</string>
+    <string name="home_pro_upload">Tải lên</string>
+    <string name="home_import_clipboard">Dán cấu hình</string>
+    <plurals name="home_pro_days_left">
+        <item quantity="one">Còn %d ngày</item>
+        <item quantity="other">Còn %d ngày</item>
+    </plurals>
+    <string name="home_pro_scheduled_list_update">Lịch cập nhật danh sách</string>
+    <string name="home_pro_next_route_refresh">Lần làm mới tuyến tiếp theo</string>
+    <string name="sub_update_hourly">Tự động cập nhật mỗi giờ</string>
+    <string name="subscription_expired_header">Hết hạn</string>
+    <string name="home_coach_step">%1$d / 3</string>
+    <string name="home_coach_radar_title">Các cấu hình chạy chậm?</string>
+    <string name="home_coach_radar_body">Chạm vào radar ở trên cùng để tìm kết nối tốt hơn cho tất cả cấu hình trong danh sách này.</string>
+    <string name="home_coach_turbo_body">Khi bạn đang vội và muốn kết nối nhanh.</string>
+    <string name="home_coach_verified_body">Ứng dụng kiểm tra tuyến nào hoạt động trên mạng của bạn.</string>
+    <string name="home_coach_auto_body">Để ứng dụng tự tìm tuyến tốt nhất. Hãy bắt đầu với mỗi 15 phút.</string>
+    <string name="home_coach_refresh_title">Chỉ kết nối này chạy chậm?</string>
+    <string name="home_coach_refresh_body">Chạm vào mũi tên vòng bên cạnh tên để tìm kết nối tốt hơn cho cấu hình này.</string>
+    <string name="home_coach_bolt_title">Khó kết nối trên mạng mới?</string>
+    <string name="home_coach_bolt_body">Chạm vào biểu tượng tia sét bên cạnh cấu hình. Ứng dụng thiết lập lại kết nối và chọn tuyến tốt nhất tìm được.</string>
+    <string name="home_coach_open">Mở quét</string>
+    <string name="home_coach_next">Tiếp theo</string>
+    <string name="home_coach_skip">Bỏ qua hướng dẫn</string>
+    <string name="home_coach_done">Xong</string>
+    <string name="notification_route_refresh">Làm mới tuyến ngay</string>
+    <string name="notification_route_refresh_busy">Đang làm mới tuyến…</string>
+    <string name="home_setup_preparing">Đang chuẩn bị ứng dụng…</string>
+    <string name="home_setup_failed">Không thể chuẩn bị ứng dụng. Hãy kiểm tra kết nối Internet và thử lại.</string>
+    <string name="home_setup_retry">Thử lại</string>
+    <string name="home_setup_choose">Chọn cấu hình của bạn</string>
 </resources>

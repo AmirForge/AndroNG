@@ -3,13 +3,18 @@ package com.v2ray.ang.ui.main
 import android.content.Context
 import androidx.annotation.StringRes
 import com.v2ray.ang.R
+import com.v2ray.ang.core.ManagedConnectionPolicy
 import com.v2ray.ang.core.AetherKeys
 import com.v2ray.ang.core.AetherExit
 import com.v2ray.ang.core.AetherScanResult
+import com.v2ray.ang.core.AetherRouteRefresh
+import com.v2ray.ang.core.AetherRouteHistory
+import com.v2ray.ang.core.AetherRouteRefresh.Companion.matchesEndpointFamily
 import com.v2ray.ang.core.AetherKeysSettings
 import com.v2ray.ang.core.AetherCoreManager
 import com.v2ray.ang.core.AetherIdentityManager
 import com.v2ray.ang.core.AetherScanner
+import com.v2ray.ang.core.AetherSpeedSettings
 import com.v2ray.ang.core.CoreOutboundBuilder
 import com.v2ray.ang.core.ExitNodeOutbound
 import com.v2ray.ang.dto.entities.ProfileItem
@@ -35,7 +40,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.TimeUnit
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.AppConfig
 import kotlinx.coroutines.currentCoroutineContext
@@ -56,12 +63,16 @@ class QuickAetherProfile internal constructor(
     private val storeRefreshed: (String, ProfileItem, ProfileItem) -> Boolean = MmkvManager::updateAetherEndpoint,
     private val prepareScanNetwork: suspend () -> Boolean = { true },
     private val storeBatchRefreshed: (Map<String, Pair<ProfileItem, ProfileItem>>) -> Boolean = MmkvManager::updateAetherEndpoints,
+    private val prepareProfileActionNetwork: suspend () -> Boolean = prepareScanNetwork,
+    private val prepareStartupNetwork: suspend () -> Boolean = { true },
 ) {
     constructor(context: Context, allowVpnDisconnect: Boolean = true) : this(
         AetherKeysRepository(context),
         AetherEditorRepository(context),
         ProfileEditorRepository(),
         prepareScanNetwork = { AetherScanner.prepareNetwork(context, allowVpnDisconnect) },
+        prepareProfileActionNetwork = { AetherScanner.prepareNetwork(context, allowVpnDisconnect, stopOwnService = true) },
+        prepareStartupNetwork = { AetherScanner.prepareNetwork(context, allowVpnDisconnect = false) },
     )
 
     companion object {
@@ -91,12 +102,25 @@ class QuickAetherProfile internal constructor(
     }
 
     @StringRes
-    internal suspend fun refresh(guid: String, onProgress: (Int) -> Unit): Int? = refresh(guid, false, onProgress)
+    internal suspend fun refresh(guid: String, onProgress: (Int) -> Unit): Int? = refresh(guid, false, onProgress = onProgress)
 
-    internal suspend fun refresh(guid: String, rebuild: Boolean, onProgress: (Int) -> Unit): Int? {
+    internal suspend fun refresh(
+        guid: String, rebuild: Boolean, startedNanos: Long = System.nanoTime(), onProgress: (Int) -> Unit,
+    ): Int? {
         val original = withContext(Dispatchers.IO) { profiles.loadProfile(guid) } ?: return R.string.toast_failure
         if (!canRefresh(original)) return R.string.toast_failure
-        if (!prepareScanNetwork()) return R.string.aether_scan_disconnect_vpn
+        val policy = ManagedConnectionPolicy.read(original.subscriptionId)
+        if (policy?.flag(if (rebuild) "lightningEnabled" else "cardEnabled") == false) return R.string.aether_card_route_kept
+        fun remainingMs() = AetherSpeedSettings.superTurbo.cycleTimeoutMs -
+            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos)
+        suspend fun preparationError(): Int = when {
+            !prepareProfileActionNetwork() -> R.string.aether_scan_disconnect_vpn
+            !awaitProfileScanReady(original) -> R.string.aether_scan_blocked
+            else -> 0
+        }
+        val error = if (rebuild) preparationError() else withTimeoutOrNull(remainingMs()) { preparationError() }
+        if (error == null) return R.string.aether_scan_failed
+        if (error != 0) return error
         val exit = original.aetherExitNode?.trim().orEmpty()
         if (exit.isNotEmpty() && editor.findExitNode(exit) !is ExitNodeOutbound.Built) {
             return R.string.aether_scan_failed
@@ -105,17 +129,24 @@ class QuickAetherProfile internal constructor(
         onProgress(R.string.aether_import_progress_working)
         val updated = original.copy()
         if (rebuild) {
-            val keyKind = keyKindFor(original) ?: return R.string.toast_failure
-            renewKeys(keyKind)?.let { return it }
-            updated.aetherEndpointCount = 5
-            updated.aetherScanMode = AetherScanMode.IRONCLAD.type
+            if (policy?.flag("lightningRenewKeys") != false) {
+                val keyKind = keyKindFor(original) ?: return R.string.toast_failure
+                renewKeys(keyKind, onProgress)?.let { return it }
+            }
+            onProgress(R.string.aether_action_scanning)
+            updated.aetherEndpointCount = AetherRouteRefresh.LIGHTNING_CANDIDATES
+            updated.aetherScanMode = AetherScanMode.TURBO.type
         } else {
-            updated.aetherScanMode = AetherScanMode.BALANCED.type
             val needed = AetherIdentityManager.filesNeededBy(AetherCoreManager.buildArguments(original, 0, scan = true))
             if (editor.missingKeys(needed).isNotEmpty()) return R.string.aether_scan_failed
         }
-        scan(updated)?.let { return it }
-        // A working partial batch is enough to connect; five remains the scan target.
+        val result = if (rebuild) editor.scanFromLightning(updated)
+        else withTimeoutOrNull(remainingMs()) {
+            editor.scanForCardRefresh(updated, (remainingMs() - 250L).coerceAtLeast(0L))
+        }
+        if (result == null) return R.string.aether_scan_failed
+        AetherScanner.applyScan(updated, result)
+        // A verified route can still be selected if the cycle ends before three routes pass.
         onProgress(R.string.aether_progress_saving)
         val saved = withContext(Dispatchers.IO) { storeRefreshed(guid, original, updated) }
         return R.string.toast_failure.takeUnless { saved }
@@ -136,7 +167,7 @@ class QuickAetherProfile internal constructor(
             LogUtil.w(AppConfig.TAG, "Converter endpoint scan found no result for ${template.remarks}")
             return null
         }
-        applyScan(profile, result)
+        AetherScanner.applyScan(profile, result)
         return profile
     }
 
@@ -144,19 +175,158 @@ class QuickAetherProfile internal constructor(
         importLinks(lines, null, onProgress)
 
     internal suspend fun importLinks(lines: List<String>, subscriptionId: String?, onProgress: (Int) -> Unit): ImportResult {
-        val links = withContext(Dispatchers.IO) {
-            lines.mapNotNull { line ->
-                val link = AetherSetupLink.parse(line) ?: return@mapNotNull null
-                if (AetherFmt.usesRemovedCarrier(link.profile)) return@mapNotNull null
-                val outrole = link.outrole
-                link.takeIf {
-                    outrole == null || runCatching {
-                        validateOutrole(outrole)
-                    }.getOrDefault(false)
-                }
+        val links = setupLinks(lines)
+        if (links.isEmpty()) return ImportResult(0, R.string.toast_failure)
+        return scanAndImportLinks(lines, links, subscriptionId, onProgress)
+    }
+
+    private suspend fun setupLinks(lines: List<String>) = withContext(Dispatchers.IO) {
+        lines.mapNotNull { line ->
+            val link = AetherSetupLink.parse(line) ?: return@mapNotNull null
+            if (AetherFmt.usesRemovedCarrier(link.profile)) return@mapNotNull null
+            val outrole = link.outrole
+            link.takeIf {
+                outrole == null || runCatching {
+                    validateOutrole(outrole)
+                }.getOrDefault(false)
             }
         }
-        if (links.isEmpty()) return ImportResult(0, R.string.toast_failure)
+    }
+
+    internal suspend fun stageSubscriptionLinks(
+        lines: List<String>,
+        subscriptionId: String,
+        previous: List<ProfileItem>,
+    ): Boolean = stageSubscriptionLinks(lines, subscriptionId, previous, skipInvalid = false) != null
+
+    internal suspend fun stageHomeSubscriptionLinks(
+        lines: List<String>, subscriptionId: String, preparedRoutes: List<AetherScanResult>, skipInvalid: Boolean,
+    ): Int? = stageSubscriptionLinks(lines, subscriptionId, emptyList(), skipInvalid, preparedRoutes)
+
+    private suspend fun stageSubscriptionLinks(
+        lines: List<String>,
+        subscriptionId: String,
+        previous: List<ProfileItem>,
+        skipInvalid: Boolean,
+        preparedRoutes: List<AetherScanResult> = emptyList(),
+    ): Int? {
+        val links = setupLinks(lines)
+        if (!skipInvalid && links.size != lines.size) return null
+        val reusable = previous.filter { canRefresh(it) && it.aetherSetupPending != true && hasEndpoint(it) }
+            .groupBy(::scanGroup)
+        for ((profile, outrole) in links) {
+            currentCoroutineContext().ensureActive()
+            if (!hasEndpoint(profile)) {
+                homeSetupRoute(profile, preparedRoutes)?.let { AetherScanner.applyScan(profile, it) }
+            }
+            val donor = reusable[scanGroup(profile)]?.firstOrNull()
+            if (donor != null && !hasEndpoint(profile)) {
+                profile.server = donor.server
+                profile.serverPort = donor.serverPort
+                profile.aetherWiwOuter = donor.aetherWiwOuter
+                profile.aetherWiwInner = donor.aetherWiwInner
+                profile.aetherEndpoints = donor.aetherEndpoints?.take(AetherScanner.endpointCount(profile))
+                profile.description = AngConfigManager.generateDescription(profile)
+            }
+            profile.aetherSetupPending = !hasEndpoint(profile)
+            if (!storeImported(profile.copy(
+                    aetherOutrole = null,
+                    aetherEmbeddedOutrole = outrole,
+                    subscriptionId = subscriptionId,
+                ))) return null
+        }
+        return links.size
+    }
+
+    private suspend fun awaitProfileScanReady(profile: ProfileItem): Boolean {
+        val protocol = AetherProtocol.fromString(profile.aetherProtocol)
+        return withTimeoutOrNull(2_500L) {
+            while (editor.activeSession()?.disturbedByScanOf(protocol) == true) delay(100L)
+            true
+        } == true
+    }
+
+    internal suspend fun prepareHomeSetup(): List<String>? {
+        val profile = commonScanProfile(AetherProtocol.MASQUE, AetherRouteRefresh.REFRESH_CANDIDATES)
+        if (editor.activeSession() != null || !keys.isCoreAvailable() || !prepareStartupNetwork()) return null
+        if (editor.missingKeys(requiredKeys(profile)).isNotEmpty() && renewKeys(AetherKeyKind.MASQUE) != null) return null
+        return editor.scanForHomeSetup(profile).map(AetherScanner::encode).takeIf { it.isNotEmpty() }
+    }
+
+    /** Validate newly staged managed routes before the subscription replaces its previous profiles. */
+    internal suspend fun verifyProEndpoints(guids: Collection<String>, onProgress: (Int) -> Unit): Boolean {
+        val originals = withContext(Dispatchers.IO) {
+            guids.mapNotNull { guid -> profiles.loadProfile(guid)?.takeIf(::canRefresh)?.let { guid to it } }
+        }
+        if (originals.isEmpty()) return true
+        if (!prepareProfileActionNetwork()) return false
+        onProgress(R.string.aether_import_progress_working)
+        val updates = linkedMapOf<String, Pair<ProfileItem, ProfileItem>>()
+        for (members in originals.groupBy { scanGroup(it.second) }.values) {
+            currentCoroutineContext().ensureActive()
+            val template = members.first().second
+            if (!awaitProfileScanReady(template)) return false
+            val kind = keyKindFor(template)
+            if (kind != null && editor.missingKeys(requiredKeys(template)).isNotEmpty() && renewKeys(kind, onProgress) != null) {
+                return false
+            }
+            onProgress(R.string.aether_action_scanning)
+            val result = editor.scanForProfileAction(template, rebuild = true) ?: return false
+            members.forEach { (guid, original) ->
+                val updated = original.copy().also { AetherScanner.applyScan(it, result) }
+                updates[guid] = original to updated
+            }
+        }
+        return withContext(Dispatchers.IO) { storeBatchRefreshed(updates) }
+    }
+
+    internal suspend fun applyHomeSetupRoute(guid: String, routes: List<AetherScanResult>): Boolean =
+        withContext(Dispatchers.IO) {
+            val original = profiles.loadProfile(guid) ?: return@withContext false
+            if (hasEndpoint(original)) return@withContext true
+            val route = homeSetupRoute(original, routes) ?: run {
+                if (!canRefresh(original) || editor.activeSession() != null || !prepareStartupNetwork()) {
+                    return@withContext false
+                }
+                val kind = keyKindFor(original)
+                if (kind != null && editor.missingKeys(requiredKeys(original)).isNotEmpty() && renewKeys(kind) != null) {
+                    return@withContext false
+                }
+                editor.scanForHomeSetup(original).firstOrNull() ?: return@withContext false
+            }
+            val updated = original.copy().also { AetherScanner.applyScan(it, route) }
+            storeRefreshed(guid, original, updated)
+        }
+
+    private fun homeSetupRoute(profile: ProfileItem, routes: List<AetherScanResult>): AetherScanResult? {
+        if (routes.isEmpty() || !canRefresh(profile) || AetherProtocol.fromString(profile.aetherProtocol) != AetherProtocol.MASQUE) {
+            return null
+        }
+        val argumentsByTransport = AetherScanner.scanTransports(profile).associateWith { transport ->
+            AetherCoreManager.buildArguments(profile.copy(aetherTransport = transport.type), 0, scan = true)
+        }
+        val compatible = routes.map { it.copy(transport = it.transport ?: AetherTransport.HTTP2) }
+            .filter { route ->
+                argumentsByTransport[route.transport]?.let { arguments ->
+                    AetherRouteHistory.argumentsWithCandidate(arguments, route) != null
+                } == true
+            }
+        val selected = compatible.firstOrNull() ?: return null
+        return selected.copy(candidates = compatible.filter { it.transport == selected.transport }.map(AetherScanner::encode))
+    }
+
+    private fun hasEndpoint(profile: ProfileItem): Boolean {
+        val protocol = AetherProtocol.fromString(profile.aetherProtocol)
+        return if (protocol.twoHops) !profile.aetherWiwOuter.isNullOrBlank() && !profile.aetherWiwInner.isNullOrBlank()
+        else !profile.server.isNullOrBlank() && !profile.serverPort.isNullOrBlank()
+    }
+
+    private suspend fun scanAndImportLinks(
+        lines: List<String>,
+        links: List<AetherSetupLink>,
+        subscriptionId: String?,
+        onProgress: (Int) -> Unit,
+    ): ImportResult {
         onProgress(R.string.aether_import_progress_working)
         if (!prepareScanNetwork()) return ImportResult(0, R.string.aether_scan_disconnect_vpn)
         // Identity files belong to the device/protocol, not to each imported card.
@@ -186,7 +356,7 @@ class QuickAetherProfile internal constructor(
                 if (firstError == null) firstError = scanError ?: R.string.aether_scan_failed
                 continue
             }
-            applyScan(profile, result)
+            AetherScanner.applyScan(profile, result)
 
             onProgress(R.string.aether_import_progress_finishing)
             val prepared = profile.copy(
@@ -232,22 +402,57 @@ class QuickAetherProfile internal constructor(
 
     internal data class RefreshResult(val guids: List<String>, @StringRes val error: Int? = null, val failedGuids: List<String> = emptyList())
 
-    internal suspend fun needsKeys(guid: String): Boolean {
+    internal suspend fun needsPreparation(guid: String): Boolean {
         val profile = withContext(Dispatchers.IO) { profiles.loadProfile(guid) } ?: return false
-        return canRefresh(profile) && editor.missingKeys(requiredKeys(profile)).isNotEmpty()
+        return canRefresh(profile) && (!hasEndpoint(profile) || profile.aetherSetupPending == true ||
+            editor.missingKeys(requiredKeys(profile)).isNotEmpty())
     }
 
     internal suspend fun refreshAll(guids: List<String>, onProgress: (Int) -> Unit): RefreshResult =
-        refreshAll(guids, AetherScanMode.BALANCED, onProgress)
+        refreshAll(guids, AetherScanMode.BALANCED, onProgress = onProgress)
 
     /** Each protocol shares one scan pool and the scanner's deadline. */
-    internal suspend fun refreshAll(guids: List<String>, mode: AetherScanMode, onProgress: (Int) -> Unit): RefreshResult = coroutineScope {
+    internal suspend fun refreshAll(
+        guids: List<String>, mode: AetherScanMode, ipv6Only: Boolean = false,
+        startedNanos: Long = System.nanoTime(), onProgress: (Int) -> Unit,
+    ): RefreshResult = coroutineScope {
         val originals = withContext(Dispatchers.IO) {
             guids.distinct().mapNotNull { guid -> profiles.loadProfile(guid)?.takeIf(::canRefresh)?.let { guid to it } }.toMap()
         }
         if (originals.isEmpty()) return@coroutineScope RefreshResult(emptyList(), R.string.aether_refresh_none)
-        if (!prepareScanNetwork()) return@coroutineScope RefreshResult(emptyList(), R.string.aether_scan_disconnect_vpn)
+        val radarBudgetMs = AetherSpeedSettings.radarTimeoutMs(mode)
+        val prepared = if (radarBudgetMs != null) {
+            val remaining = radarBudgetMs - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos)
+            withTimeoutOrNull(remaining) { prepareScanNetwork() }
+                ?: return@coroutineScope RefreshResult(emptyList())
+        } else prepareScanNetwork()
+        if (!prepared) return@coroutineScope RefreshResult(emptyList(), R.string.aether_scan_disconnect_vpn)
         onProgress(R.string.aether_import_progress_working)
+        if (radarBudgetMs != null) {
+            val verified = mode == AetherScanMode.IRONCLAD
+            val saved = mutableListOf<String>()
+            val budgetMs = minOf(radarBudgetMs, editor.radarBudgetMs(originals.values.first(), verified))
+            val groups = originals.entries.groupBy { (_, original) ->
+                val effective = ManagedConnectionPolicy.effectiveProfile(original)
+                RadarScanGroup(
+                    scanGroup(AetherRouteRefresh.forEndpointScan(effective, ipv6Only)),
+                    original.subscriptionId, effective.aetherOutrole, effective.aetherEmbeddedOutrole,
+                )
+            }
+            for (members in groups.values) {
+                val remaining = budgetMs - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos)
+                if (remaining <= 250) break
+                val route = withTimeoutOrNull(remaining) {
+                    editor.scanFromRadar(members.first().value, verified, ipv6Only, remaining - 250)
+                } ?: continue
+                val updates = members.associate { (guid, original) ->
+                    val updated = original.copy().also { AetherScanner.applyScan(it, route) }
+                    guid to (original to updated)
+                }
+                if (withContext(Dispatchers.IO) { storeBatchRefreshed(updates) }) saved += updates.keys
+            }
+            return@coroutineScope RefreshResult(saved, null, (originals.keys - saved.toSet()).toList())
+        }
         val groups = originals.entries.groupBy { referenceKey(it.value) }
         val session = editor.activeSession()
         val references = aetherReferenceProfiles.mapNotNull { reference ->
@@ -256,9 +461,10 @@ class QuickAetherProfile internal constructor(
             val template = reference.copy(
                 subscriptionId = if (diagnostic) AETHER_DIAGNOSTIC_GROUP else reference.subscriptionId,
                 aetherScanMode = mode.type,
+                aetherIpVersion = AetherRouteRefresh.endpointScanFamily(ipv6Only).type,
                 aetherEndpointCount = when {
                     diagnostic -> 1
-                    mode == AetherScanMode.TURBO -> 5
+                    mode == AetherScanMode.IRONCLAD -> members.maxOf { AetherScanner.endpointCount(it.value) } * 2
                     else -> members.maxOf { AetherScanner.endpointCount(it.value) }
                 },
             )
@@ -270,18 +476,21 @@ class QuickAetherProfile internal constructor(
         val saved = linkedSetOf<String>()
         val writeLock = kotlinx.coroutines.sync.Mutex()
         var writeFailed = false
-        editor.scanReferences(references.map { it.first }) { index, result ->
+        editor.scanReferences(references.map { it.first }) { index, scanResult ->
+            val filtered = scanResult?.matchingEndpoints(ipv6Only)
+            val result = if (mode == AetherScanMode.IRONCLAD && filtered != null) {
+                editor.rankEndpoints(references[index].first, filtered)
+            } else filtered
             if (result != null) writeLock.withLock {
                 val members = references[index].second
                 val updates = members.associate { (guid, original) ->
                     val updated = original.copy(
                         aetherEndpointCount = when {
                             original.subscriptionId == AETHER_DIAGNOSTIC_GROUP -> 1
-                            mode == AetherScanMode.TURBO -> 5
                             else -> original.aetherEndpointCount
                         },
                     )
-                    applyScan(updated, result)
+                    AetherScanner.applyScan(updated, result)
                     guid to (original to updated)
                 }
                 if (withContext(Dispatchers.IO) { storeBatchRefreshed(updates) }) saved.addAll(updates.keys)
@@ -294,6 +503,13 @@ class QuickAetherProfile internal constructor(
             failed.isNotEmpty() -> R.string.aether_scan_failed
             else -> null
         }, failed.toList())
+    }
+
+    private fun AetherScanResult.matchingEndpoints(ipv6Only: Boolean): AetherScanResult? {
+        val matches = candidates.ifEmpty { listOf(AetherScanner.encode(this)) }
+            .mapNotNull(AetherScanner::decode)
+            .filter { it.matchesEndpointFamily(ipv6Only) }
+        return matches.firstOrNull()?.copy(candidates = matches.map(AetherScanner::encode))
     }
 
     private fun referenceKey(profile: ProfileItem): Pair<AetherProtocol, AetherTransport> {
@@ -316,6 +532,13 @@ class QuickAetherProfile internal constructor(
 
     // OutRule, names, group IDs and old endpoints do not affect the WARP scan. Native arguments,
     // carrier selection and the outbound path do; never share a result across those boundaries.
+    private data class RadarScanGroup(
+        val scan: ScanGroup,
+        val subscriptionId: String,
+        val outrole: String?,
+        val embeddedOutrole: ProfileItem?,
+    )
+
     private data class ScanGroup(val arguments: Set<List<String>>, val exit: AetherExit)
 
     private fun scanGroup(profile: ProfileItem): ScanGroup = ScanGroup(
@@ -329,7 +552,7 @@ class QuickAetherProfile internal constructor(
     private suspend fun scan(profile: ProfileItem): Int? {
         val (result, error) = boundedScan(profile)
         if (result == null) return error ?: R.string.aether_scan_failed
-        applyScan(profile, result)
+        AetherScanner.applyScan(profile, result)
         return null
     }
 
@@ -354,21 +577,5 @@ class QuickAetherProfile internal constructor(
         val result = (if (onCandidates == null) editor.scan(profile) {}
             else editor.scanMany(profile, {}, onCandidates)) ?: return null to R.string.aether_scan_failed
         return result to null
-    }
-
-    private fun applyScan(profile: ProfileItem, result: AetherScanResult) {
-        val protocol = AetherProtocol.fromString(profile.aetherProtocol)
-        val candidates = result.candidates.ifEmpty { listOf(AetherScanner.encode(result)) }
-            .take(AetherScanner.endpointCount(profile))
-        result.transport?.let { profile.aetherTransport = it.type }
-        profile.aetherEndpoints = candidates.takeIf { AetherScanner.endpointCount(profile) > 1 }
-        if (protocol.twoHops) {
-            profile.aetherWiwOuter = result.endpoint.toString()
-            result.innerHop?.let { profile.aetherWiwInner = it.toString() }
-        } else {
-            profile.server = result.endpoint.host
-            profile.serverPort = result.endpoint.port.toString()
-        }
-        profile.description = AngConfigManager.generateDescription(profile)
     }
 }

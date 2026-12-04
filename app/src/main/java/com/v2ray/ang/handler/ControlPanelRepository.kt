@@ -15,6 +15,7 @@ import com.v2ray.ang.core.AetherCoreManager
 import com.v2ray.ang.core.AetherExit
 import com.v2ray.ang.core.CoreOutboundBuilder
 import com.v2ray.ang.fmt.VlessFmt
+import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.Utils
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -51,7 +52,13 @@ data class SubscriptionUsageReport(
     val hourly: List<Long?>,
 )
 
-internal class ControlPanelRepository(private val context: Context) {
+internal class ControlPanelRepository(
+    private val context: Context,
+    private val directNetwork: android.net.Network? = null,
+) {
+    private val downloadClient by lazy { directNetwork?.let { HttpUtil.onDirectNetwork(client, it) } ?: client }
+    private val subscriptionClient by lazy { directNetwork?.let { HttpUtil.onDirectNetwork(proClient, it) } ?: proClient }
+    private val downloadFreeClient by lazy { directNetwork?.let { HttpUtil.onDirectNetwork(freeClient, it) } ?: freeClient }
     private val origin = BuildConfig.CONTROL_PANEL_URL.toHttpUrlOrNull()
     private val registration by lazy { AtomicFile(File(context.noBackupFilesDir, "control-panel-install")) }
 
@@ -94,7 +101,7 @@ internal class ControlPanelRepository(private val context: Context) {
     }
 
     suspend fun loadPro(code: String? = null, token: String? = null): ProPayload =
-        loadProWithClient(code, token, proClient)
+        loadProWithClient(code, token, subscriptionClient)
 
     suspend fun loadFreeDns(): List<String> {
         val server = origin ?: throw IOException("Control panel unavailable")
@@ -114,6 +121,18 @@ internal class ControlPanelRepository(private val context: Context) {
         val data = JSONObject(payload)
         if (data.optBoolean("expired")) return com.v2ray.ang.dto.entities.SubscriptionUsageInfo(expire = 1L)
         return SubscriptionInfoParser.parse(data.optStringOrNull("usage"), null, null, null)
+    }
+
+    suspend fun syncConnectionPolicy(token: String?, receipt: JSONObject?): JSONObject? {
+        val url = origin?.resolve("/api/connection-policy") ?: return null
+        val body = JSONObject()
+        if (token != null) {
+            body.put("id", installationID()).put("token", token)
+            if (receipt != null) body.put("receipt", receipt)
+        }
+        val (status, payload) = requestPayload(Request.Builder().url(url)
+            .post(body.toString().toRequestBody(jsonType)).build(), 128 * 1024, downloadClient)
+        return if (status == 200) JSONObject(payload) else null
     }
 
     private suspend fun loadProWithClient(code: String?, token: String?, requestClient: OkHttpClient): ProPayload {
@@ -205,7 +224,7 @@ internal class ControlPanelRepository(private val context: Context) {
 
     suspend fun loadFreeConfigurationCancellable(): String? {
         val server = origin ?: return null
-        val payload = requestPayload(Request.Builder().url(server.resolve("/api/content")!!).build(), 1_600_000)
+        val payload = requestPayload(Request.Builder().url(server.resolve("/api/content")!!).build(), 1_600_000, downloadClient)
         if (payload.first !in 200..299) throw IOException("Control panel unavailable")
         val content = JSONObject(payload.second).optStringOrNull("freeConfig")?.takeIf { it.isNotBlank() } ?: return null
         val pending = ArrayDeque<String>().apply { add(content) }
@@ -221,7 +240,7 @@ internal class ControlPanelRepository(private val context: Context) {
                 if (url != null) {
                     if (visited.add(url.toString())) {
                         if (visited.size > 16) throw IOException("Too many sources")
-                        val result = requestPayload(Request.Builder().url(url).build(), MAX_FREE_CONTENT.toLong(), freeClient)
+                        val result = requestPayload(Request.Builder().url(url).build(), MAX_FREE_CONTENT.toLong(), downloadFreeClient)
                         if (result.first !in 200..299) throw IOException("Source unavailable")
                         pending.add(result.second)
                     }

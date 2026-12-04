@@ -27,7 +27,7 @@ class SoarModelsTest {
     }
     private val key = Base64.getEncoder().encodeToString(ByteArray(32) { 7 })
     private fun link(profile: String) = "soar://" + Base64.getUrlEncoder().withoutPadding()
-        .encodeToString("""{"schema":"whitedns.profile","version":1,"profile":$profile}""".toByteArray())
+        .encodeToString("""{"schema":"androng.profile","version":1,"profile":$profile}""".toByteArray())
 
     @Test fun defaultsAndBoundaries() {
         val d = SoarSettings()
@@ -82,7 +82,7 @@ class SoarModelsTest {
 
     @Test fun importsCottonWithLongZoneAndOptionalLinkMetadata() {
         val domain = "server-through-a-long-dns-zone.testing.example.com"
-        val payload = """{"schema":"whitedns.profile","profile":{"name":" Cotton ","server":{"domain":"$domain","encryption_key":"sample","encryption_method":2}}}"""
+        val payload = """{"schema":"dns.profile","profile":{"name":" Cotton ","server":{"domain":"$domain","encryption_key":"sample","encryption_method":2}}}"""
         val encoded = java.util.Base64.getEncoder().encodeToString(payload.toByteArray())
         val (profile, resolvers) = SoarImport.profile("cottendns://$encoded?source=share#Cotton")
         assertEquals(domain, profile.zone)

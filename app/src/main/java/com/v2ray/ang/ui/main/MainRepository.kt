@@ -8,6 +8,7 @@ import androidx.core.content.ContextCompat
 import com.v2ray.ang.AngApplication
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.dto.AetherRouteDiagnostics
 import com.v2ray.ang.dto.ConnectionTestResult
 import com.v2ray.ang.dto.RealPingResult
 import com.v2ray.ang.dto.SubscriptionUpdateResult
@@ -28,6 +29,9 @@ import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
+import java.io.Serializable
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainRepository(
@@ -120,15 +124,23 @@ class MainRepository(
             val safeIntent = intent ?: return
             val requestId = safeIntent.getStringExtra(MessageHelper.EXTRA_REQUEST_ID).orEmpty()
             val event = when (safeIntent.getIntExtra("key", 0)) {
-                AppConfig.MSG_STATE_RUNNING -> MainServiceEvent.StateRunning
+                AppConfig.MSG_STATE_RUNNING -> MainServiceEvent.StateRunning(safeIntent.serializable("content"))
                 AppConfig.MSG_STATE_NOT_RUNNING -> MainServiceEvent.StateNotRunning
-                AppConfig.MSG_STATE_START_SUCCESS -> MainServiceEvent.StateStartSuccess
+                AppConfig.MSG_STATE_START_SUCCESS -> MainServiceEvent.StateStartSuccess(safeIntent.serializable("content"))
                 AppConfig.MSG_STATE_START_FAILURE -> MainServiceEvent.StateStartFailure(
                     safeIntent.getStringExtra("content")
                 )
                 AppConfig.MSG_STATE_CONNECTING -> MainServiceEvent.StateConnecting(safeIntent.getStringExtra("content").orEmpty())
 
                 AppConfig.MSG_STATE_STOP_SUCCESS -> MainServiceEvent.StateStopSuccess
+                AppConfig.MSG_AETHER_CARD_REFRESH_RESULT ->
+                    MainServiceEvent.CardRefreshResult(safeIntent.serializable<Boolean>("content") == true)
+                AppConfig.MSG_AETHER_ROUTE_DIAGNOSTICS -> when (val payload = safeIntent.serializable<Serializable>("content")) {
+                    is AetherRouteDiagnostics -> MainServiceEvent.RouteDiagnostics(payload)
+                    "" -> MainServiceEvent.RouteDiagnostics(null)
+                    else -> null
+                }
+                AppConfig.MSG_MEASURE_DELAY_STARTED -> MainServiceEvent.MeasureDelayStarted(requestId)
                 AppConfig.MSG_MEASURE_DELAY_RESULT -> safeIntent
                     .serializable<ConnectionTestResult>("content")
                     ?.let { MainServiceEvent.MeasureDelayResult(it, requestId) }
@@ -189,8 +201,63 @@ class MainRepository(
 
     override fun setSelectServer(guid: String) = MmkvManager.setSelectServer(guid)
 
+    override fun getAetherRouteRefresh(): com.v2ray.ang.core.AetherRouteRefresh =
+        com.v2ray.ang.core.AetherRouteRefresh.read()
+
+    override fun getManagedRouteRefreshSchedule(group: String): com.v2ray.ang.core.ManagedRouteRefreshSchedule? =
+        com.v2ray.ang.core.ManagedConnectionPolicy.read(group)?.managedRouteRefreshSchedule()
+
+    override fun saveAetherRouteRefresh(value: com.v2ray.ang.core.AetherRouteRefresh): Boolean =
+        com.v2ray.ang.core.AetherRouteRefresh.write(value)
+
     override fun getConfirmRemove(): Boolean =
         MmkvManager.decodeSettingsBool(AppConfig.PREF_CONFIRM_REMOVE, false)
+
+    private val homeCoachMarker: File
+        get() = File(app.noBackupFilesDir, "home_connection_coach_seen_v2")
+
+    private val homeSetupRoutes: android.util.AtomicFile
+        get() = android.util.AtomicFile(File(app.noBackupFilesDir, "home_aether_setup_v1"))
+
+    override fun usesHomeSetup(): Boolean = true
+
+    override fun readHomeSetupRoutes(): List<String>? = try {
+        homeSetupRoutes.readFully().toString(Charsets.UTF_8).lineSequence().filter(String::isNotBlank).toList()
+    } catch (_: java.io.FileNotFoundException) {
+        null
+    } catch (error: IOException) {
+        LogUtil.w(AppConfig.TAG, "Failed to read first-run preparation", error)
+        null
+    }
+
+    override fun saveHomeSetupRoutes(routes: List<String>): Boolean {
+        val file = homeSetupRoutes
+        val stream = try {
+            file.startWrite()
+        } catch (error: IOException) {
+            LogUtil.w(AppConfig.TAG, "Failed to open first-run preparation file", error)
+            return false
+        }
+        return try {
+            stream.write(routes.joinToString("\n").toByteArray(Charsets.UTF_8))
+            file.finishWrite(stream)
+            true
+        } catch (error: IOException) {
+            file.failWrite(stream)
+            LogUtil.w(AppConfig.TAG, "Failed to save first-run preparation", error)
+            false
+        }
+    }
+
+    override fun hasSeenHomeCoach(): Boolean = homeCoachMarker.isFile
+
+    override fun markHomeCoachSeen(): Boolean = try {
+        val marker = homeCoachMarker
+        marker.createNewFile() || marker.isFile
+    } catch (error: IOException) {
+        LogUtil.w(AppConfig.TAG, "Failed to write home guide marker", error)
+        false
+    }
 
     override fun getDoubleColumnDisplay(): Boolean =
         MmkvManager.decodeSettingsBool(AppConfig.PREF_DOUBLE_COLUMN_DISPLAY, false)

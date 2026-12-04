@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connection_diagnostics_title">নেটওয়ার্ক ও রুট</string>
+    <string name="connection_diagnostics_network">সরাসরি নেটওয়ার্ক</string>
+    <string name="connection_diagnostics_unknown_network">অজানা নেটওয়ার্ক</string>
+    <string name="connection_diagnostics_route">রুট</string>
+    <string name="connection_diagnostics_saved">সংরক্ষিত রুট</string>
+    <string name="connection_diagnostics_standard">সাধারণ রুট</string>
+    <string name="connection_diagnostics_fallback">সাধারণ রুট · বিকল্প</string>
+    <string name="connection_diagnostics_pending">টানেলের ট্রাফিক যাচাই করা হচ্ছে…</string>
+    <string name="connection_diagnostics_verified">টানেলের মধ্য দিয়ে ট্রাফিক গেছে</string>
+    <string name="connection_diagnostics_verified_with_time">টানেলের মধ্য দিয়ে ট্রাফিক গেছে · %1$d মি.সে.</string>
+    <string name="connection_diagnostics_failed">টানেলের ট্রাফিক যাচাই ব্যর্থ হয়েছে</string>
+    <string name="connection_diagnostics_network_and_asn">%1$s · AS%2$d</string>
+    <string name="connection_diagnostics_asn">AS%1$d</string>
+</resources>

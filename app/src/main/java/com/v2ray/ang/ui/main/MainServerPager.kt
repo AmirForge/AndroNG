@@ -1,5 +1,7 @@
 package com.v2ray.ang.ui.main
 
+import com.v2ray.ang.extension.isComplexType
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,10 +51,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.boundsInRoot
@@ -66,8 +73,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -82,7 +89,9 @@ import com.v2ray.ang.ui.compose.verticalScrollbar
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyGridState
 import sh.calvin.reorderable.rememberReorderableLazyListState
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sin
 
 @Composable
 private fun AetherRefreshIcon(spinning: Boolean, label: String) {
@@ -108,6 +117,7 @@ fun GroupPagerPage(
     endpointRefreshResults: Map<String, Boolean>,
     mainViewModel: MainViewModel,
     selectedGuid: String?,
+    connectedGuid: String?,
     isPreparingAether: Boolean,
     refreshingAetherGuid: String?,
     rebuildingAether: Boolean,
@@ -139,6 +149,7 @@ fun GroupPagerPage(
         isPreparingAether,
         refreshingAetherGuid,
         rebuildingAether,
+        connectedGuid,
         onShareServer,
         onMoreServer,
         onRemoveServer,
@@ -150,6 +161,7 @@ fun GroupPagerPage(
             isPreparingAether = isPreparingAether,
             refreshingAetherGuid = refreshingAetherGuid,
             rebuildingAether = rebuildingAether,
+            connectedGuid = connectedGuid,
             share = onShareServer,
             more = onMoreServer,
             remove = onRemoveServer,
@@ -210,6 +222,7 @@ private class ServerRowActions(
     val isPreparingAether: Boolean,
     val refreshingAetherGuid: String?,
     val rebuildingAether: Boolean,
+    val connectedGuid: String?,
     val share: (String, ProfileItem) -> Unit,
     val more: (String, ProfileItem) -> Unit,
     val remove: (String, String) -> Unit,
@@ -397,15 +410,20 @@ private fun ServerListItem(
     endpointRefreshResult: Boolean?,
     actions: ServerRowActions
 ) {
-    val selectedStateDescription = if (isSelected) {
-        stringResource(R.string.acc_selected_server)
-    } else {
-        null
+    val connected = actions.connectedGuid == row.guid
+    val selectedStateDescription = when {
+        connected -> stringResource(R.string.home_connected)
+        isSelected -> stringResource(R.string.acc_selected_server)
+        else -> null
     }
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(16.dp)
-    val cardColor = if (isSelected) colors.primaryContainer else colors.surfaceContainerLow
-    val outline = colors.primary.copy(alpha = if (isSelected) 0.82f else 0.38f)
+    val cardColor = if (connected || isSelected) colors.primaryContainer else colors.surfaceContainerLow
+    val outline = colors.primary.copy(alpha = when {
+        connected -> 0.60f
+        isSelected -> 0.56f
+        else -> 0.29f
+    })
     val canRefreshAether = QuickAetherProfile.canRefresh(row.profile)
     val isFreeProfile = row.profile.subscriptionId == com.v2ray.ang.AppConfig.ANDROMEDA_SUBSCRIPTION_ID
     val hapticFeedback = LocalHapticFeedback.current
@@ -451,20 +469,22 @@ private fun ServerListItem(
             }
             .clickable(enabled = actions.refreshingAetherGuid != row.guid) { actions.select(row.guid) }
     ) {
+        if (connected) ConnectedCardWaves(Modifier.matchParentSize())
         Column(
             Modifier
                 .fillMaxWidth()
                 .padding(start = 14.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(row.remarks, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Paragraph), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                ServerCardTitle(row.remarks, Modifier.weight(1f))
                 val isAether = row.profile.configType == EConfigType.AETHER
                 if (canRefreshAether) {
                     val refreshLabel = stringResource(R.string.aether_action_refresh_profile)
                     IconButton(
                         onClick = { actions.refreshAether(row.guid, false, cardBounds) },
                         enabled = !actions.isPreparingAether,
-                        modifier = Modifier.size(width = 48.dp, height = 36.dp),
+                        modifier = Modifier.size(width = 48.dp, height = 36.dp)
+                            .then(homeCoachAnchor(HomeCoachStep.Refresh, row.guid)),
                     ) {
                         AetherRefreshIcon(actions.refreshingAetherGuid == row.guid, refreshLabel)
                     }
@@ -478,7 +498,10 @@ private fun ServerListItem(
                         )
                     }
                 } else if (!isFreeProfile) {
-                    IconButton(onClick = { actions.share(row.guid, row.profile) }, Modifier.size(36.dp)) {
+                    if (!row.profile.configType.isComplexType()) IconButton(
+                        onClick = { actions.share(row.guid, row.profile) },
+                        modifier = Modifier.size(36.dp),
+                    ) {
                         Icon(
                             painterResource(R.drawable.ic_share_24dp),
                             stringResource(R.string.title_configuration_share),
@@ -537,7 +560,7 @@ private fun ServerListItem(
                 Spacer(modifier = Modifier.width(8.dp))
                 if (endpointRefreshResult != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (endpointRefreshResult) StarredDelayResult() else FailedDelayResult()
+                        if (endpointRefreshResult) StarredDelayResult(updated = true, background = cardColor) else FailedDelayResult()
                         Text(
                             stringResource(if (endpointRefreshResult) R.string.aether_endpoint_updated else R.string.aether_endpoint_error),
                             fontSize = 10.sp,
@@ -560,7 +583,8 @@ private fun ServerListItem(
                 enabled = !actions.isPreparingAether,
                 modifier = Modifier.align(Alignment.BottomEnd)
                     .padding(end = if (isFreeProfile) 10.dp else 46.dp, bottom = 4.dp)
-                    .size(width = 48.dp, height = 36.dp),
+                    .size(width = 48.dp, height = 36.dp)
+                    .then(homeCoachAnchor(HomeCoachStep.Bolt, row.guid)),
             ) {
                 Icon(
                     painterResource(R.drawable.ic_real_delay_bolt),
@@ -571,6 +595,59 @@ private fun ServerListItem(
             }
         }
     }
+}
+
+@Composable
+private fun ConnectedCardWaves(modifier: Modifier) {
+    val rose = MaterialTheme.colorScheme.primary
+    val fromRight = LocalLayoutDirection.current == LayoutDirection.Ltr
+    val phase = rememberInfiniteTransition(label = "Connected card waves").animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(durationMillis = 4_800, easing = LinearEasing)),
+        label = "Connected wave phase",
+    )
+    Box(modifier.drawWithCache {
+        val width = minOf(size.width * .46f, 170.dp.toPx())
+        val edge = if (fromRight) size.width else 0f
+        val direction = if (fromRight) -1f else 1f
+        val amplitude = 4.dp.toPx()
+        val brush = Brush.horizontalGradient(
+            0f to Color.Transparent,
+            .18f to rose.copy(alpha = .38f),
+            .48f to rose.copy(alpha = .60f),
+            1f to Color.Transparent,
+            startX = edge,
+            endX = edge + direction * width,
+        )
+        val first = Path()
+        val second = Path()
+        val firstStroke = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round)
+        val secondStroke = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round)
+        onDrawBehind {
+            val time = phase.value
+            val middle = size.height * .64f
+            first.reset()
+            second.reset()
+            for (index in 0..24) {
+                val t = index / 24f
+                val x = edge + direction * width * t
+                val envelope = sin(PI.toFloat() * t) * amplitude
+                val angle = t * 9f - time
+                val y1 = middle + sin(angle) * envelope
+                val y2 = middle + amplitude * .72f + sin(angle + 1.1f) * envelope
+                if (index == 0) {
+                    first.moveTo(x, y1)
+                    second.moveTo(x, y2)
+                } else {
+                    first.lineTo(x, y1)
+                    second.lineTo(x, y2)
+                }
+            }
+            drawPath(first, brush, alpha = .68f, style = firstStroke)
+            drawPath(second, brush, alpha = .37f, style = secondStroke)
+        }
+    })
 }
 
 /** Decorative particles independent of the hidden address and port. */

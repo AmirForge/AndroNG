@@ -109,7 +109,11 @@ fun MainTopBar(
                         modifier = Modifier.size(34.dp),
                     )
                 }
-                IconButton(onClick = { onAction(MainAction.RefreshAllAetherEndpoints) }, enabled = !isLoading && !isTesting) {
+                IconButton(
+                    onClick = { onAction(MainAction.RefreshAllAetherEndpoints) },
+                    enabled = !isLoading && !isTesting,
+                    modifier = homeCoachAnchor(HomeCoachStep.Radar),
+                ) {
                     val rotation = if (refreshingEndpoints) rememberInfiniteTransition(label = "Endpoint refresh").animateFloat(
                         initialValue = 0f, targetValue = 360f,
                         animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "Scan rotation",

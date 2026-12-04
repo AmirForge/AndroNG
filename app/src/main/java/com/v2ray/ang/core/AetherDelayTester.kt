@@ -117,7 +117,9 @@ object AetherDelayTester {
         // The clock starts before the spawn: the budget covers the whole test, as it does for every other profile.
         val deadline = deadlineAfter(budgetMs)
         val port = withContext(Dispatchers.IO) { allocateTestPort(core.port) }
-        val arguments = AetherCoreManager.withListener(core.arguments, AetherCoreManager.listenerFlagOf(core.arguments), port)
+        val arguments = AetherCoreManager.withListener(
+            AetherCoreManager.withoutFragment(core.arguments), AetherCoreManager.listenerFlagOf(core.arguments), port,
+        )
         val testConfiguration = configuration?.let { content ->
             val json = JsonUtil.parseString(content) ?: return -1L
             if (!AetherDependency.moveSocksOutbounds(json, core.port, port)) return -1L
@@ -132,7 +134,7 @@ object AetherDelayTester {
             configuration = testConfiguration,
             // A health test uses the same single endpoint as menu Real delay; racing the pool
             // here spawns extra cores and delays every subsequent test behind the tunnel mutex.
-            alternatives = if (raceEndpoints) core.alternatives else emptyList(),
+            alternatives = if (raceEndpoints) core.alternatives.map(AetherCoreManager::withoutFragment) else emptyList(),
         ) { output ->
             val needsWord = AetherCoreManager.readyNeedsWord(arguments) && AetherCoreManager.showsInfo(arguments)
             if (!awaitListening(port, output, deadline, needsWord)) {
@@ -161,11 +163,18 @@ object AetherDelayTester {
      * Waits until the listener on [port] answers, and, with [needsWord], until the core has also
      * written its word that the listener carries traffic; false when the core ends or [deadline] passes.
      */
-    internal suspend fun awaitListening(port: Int, output: ReceiveChannel<String>, deadline: Long, needsWord: Boolean = false): Boolean {
+    internal suspend fun awaitListening(
+        port: Int,
+        output: ReceiveChannel<String>,
+        deadline: Long,
+        needsWord: Boolean = false,
+        rejectOutput: (String) -> Boolean = { false },
+    ): Boolean {
         var wordSeen = !needsWord
-        while (System.nanoTime() < deadline) {
+        while (deadline - System.nanoTime() > 0) {
             while (true) {
                 val line = output.tryReceive().getOrNull() ?: break
+                if (rejectOutput(line)) return false
                 if (!wordSeen && AetherCoreManager.isReadyWord(line)) wordSeen = true
             }
             if (output.isClosedForReceive) return false

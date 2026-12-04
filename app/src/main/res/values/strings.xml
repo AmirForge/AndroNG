@@ -291,6 +291,8 @@
 
     <string name="title_pref_socks_port">Local proxy port</string>
     <string name="title_pref_aether_listen_port">Aether listen port</string>
+    <string name="title_pref_aether_fast_connect">Aether fast connect</string>
+    <string name="summary_pref_aether_fast_connect">On a Turbo MASQUE/HTTP2 startup scan, keeps the first validated tunnel ready for your traffic.</string>
     <string name="title_pref_enable_local_proxy">Enable local proxy</string>
     <string name="summary_pref_enable_local_proxy">When disabled, no SOCKS proxy is available, so subscription updates and similar actions cannot use the proxy</string>
     <string name="title_pref_socks_enable_udp" translatable="false">SOCKS5 UDP</string>
@@ -597,7 +599,8 @@
     <string name="subscription_update_progress">Testing %2$s: %1$s</string>
     <string name="tasker_blurb_start">Start %1$s</string>
     <string name="tasker_blurb_stop">Stop %1$s</string>
-    <string name="connection_test_empty_message">no details available</string>
+    <string name="connection_test_empty_message">No response from the test servers</string>
+    <string name="connection_test_ping_unavailable">Connected · Ping unavailable</string>
     <string name="value_unknown">unknown</string>
     <string name="aether_lab_protocol">Protocol</string>
     <string name="aether_lab_transport">Transport</string>
@@ -605,6 +608,18 @@
     <string name="aether_lab_scan_mode">Scan mode</string>
     <string name="aether_lab_obfuscation">Obfuscation</string>
     <string name="aether_lab_ip_version">IP version</string>
+    <string name="aether_scan_ipv6_only">IPv6 only</string>
+    <string name="aether_radar_ipv6_speed_warning">Avoid this option if apps like Instagram are slow or keep disconnecting.</string>
+    <string name="aether_radar_fast">Super Turbo</string>
+    <string name="aether_radar_ranked">Verified</string>
+    <string name="aether_radar_auto_refresh">Auto-refresh route</string>
+    <string name="aether_radar_interval">%1$d min</string>
+    <string name="aether_radar_next_refresh">Next refresh %1$s</string>
+    <string name="aether_radar_title">Endpoint scan</string>
+    <string name="aether_radar_fast_description">Finds and tests a route in up to %1$d seconds.</string>
+    <string name="aether_radar_interval_less">Decrease the interval by 15 minutes</string>
+    <string name="aether_radar_interval_more">Increase the interval by 15 minutes</string>
+    <string name="aether_radar_ipv6_help">Use only on a network and device that support IPv6. On mobile data, IPv6 may need to be enabled in your APN.</string>
     <string name="aether_lab_exit_final_mask">exit-node finalMask raw JSON, format: { FinalMaskObject }</string>
     <string name="aether_lab_exit_dial_mode" translatable="false">exit-node dialMode</string>
     <string name="aether_lab_exit_tcp_user_timeout" translatable="false">exit-node tcpUserTimeout</string>
@@ -764,7 +779,7 @@
     <string name="title_aether_core">Aether core</string>
     <string name="summary_aether_core">WARP client by CluvexStudio, bundled under the AGPL-3.0 license. Tap to open its source code.</string>
     <string-array name="aether_scan_entries">
-        <item>Turbo</item>
+        <item>Super Turbo</item>
         <item>Balanced</item>
         <item>Thorough</item>
         <item>Verified</item>
@@ -891,7 +906,9 @@
     <string name="usage_remaining">Remaining data</string>
     <string name="usage_daily">Daily</string>
     <string name="usage_hourly">Hourly</string>
-    <string name="sub_update_every_five_hours">Automatic updates every 5 hours</string>
+    <string name="home_pro_scheduled_list_update">Scheduled list update</string>
+    <string name="home_pro_next_route_refresh">Next route refresh</string>
+    <string name="sub_update_hourly">Automatic updates every hour</string>
     <string name="usage_collecting">Usage history is being collected</string>
     <string name="usage_wait_hourly">Hourly bars appear after consecutive hourly readings.</string>
     <string name="usage_wait_daily">Daily bars appear after readings on consecutive days.</string>
@@ -904,4 +921,34 @@
     <string name="aether_build_configs">Build configs</string>
     <string name="aether_build_choose_out_rule">Choose an OutRule config</string>
     <string name="aether_build_no_out_rules">Import a supported outbound config first.</string>
+    <string name="home_pro_info">Pro info</string>
+    <string name="home_pro_code">Pro code</string>
+    <string name="home_connected">Connected</string>
+    <string name="home_pro_download">Download</string>
+    <string name="home_pro_upload">Upload</string>
+    <string name="home_import_clipboard">Paste config</string>
+    <plurals name="home_pro_days_left">
+        <item quantity="one">%d day left</item>
+        <item quantity="other">%d days left</item>
+    </plurals>
+    <string name="home_coach_step">%1$d of 3</string>
+    <string name="home_coach_radar_title">Are your configs running slowly?</string>
+    <string name="home_coach_radar_body">Tap the radar at the top to find stronger connections for all the configs in this list.</string>
+    <string name="home_coach_turbo_body">For when you are in a hurry and want a fast connection.</string>
+    <string name="home_coach_verified_body">The app checks which routes work on your internet connection.</string>
+    <string name="home_coach_auto_body">Let the app find the best route automatically. To start, choose every 15 minutes.</string>
+    <string name="home_coach_refresh_title">Is just this connection slow?</string>
+    <string name="home_coach_refresh_body">Tap the round arrow next to its name to find a better connection for this config.</string>
+    <string name="home_coach_bolt_title">Having trouble on a new network?</string>
+    <string name="home_coach_bolt_body">Tap the lightning bolt next to the config. The app sets up this connection from scratch and picks the best route it finds.</string>
+    <string name="home_coach_open">Open scan</string>
+    <string name="home_coach_next">Next</string>
+    <string name="home_coach_skip">Skip guide</string>
+    <string name="home_coach_done">Done</string>
+    <string name="notification_route_refresh">Refresh route now</string>
+    <string name="notification_route_refresh_busy">Refreshing route…</string>
+    <string name="home_setup_preparing">Preparing the app…</string>
+    <string name="home_setup_failed">Preparation failed. Check your internet connection and try again.</string>
+    <string name="home_setup_retry">Try again</string>
+    <string name="home_setup_choose">Choose your configurations</string>
 </resources>

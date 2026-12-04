@@ -39,6 +39,9 @@ import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.MmkvManager.rememberMmkvBool
 import com.v2ray.ang.handler.MmkvManager.rememberMmkvString
+import com.v2ray.ang.core.AetherSpeedSettings
+import com.v2ray.ang.ui.compose.AetherSpeedCycleControls
+import com.v2ray.ang.ui.compose.AetherSpeedDebugAccess
 import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.root.RootManager
 import com.v2ray.ang.ui.base.BaseComponentActivity
@@ -103,9 +106,12 @@ fun SettingsScreen(
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val systemVpnSettingsAvailable by viewModel.systemVpnSettingsAvailable.collectAsStateWithLifecycle()
     val aetherListenPort by viewModel.aetherListenPort.collectAsStateWithLifecycle()
+    val endpointSpeed by viewModel.endpointSpeedSettings.collectAsStateWithLifecycle()
+    val speedDebugUnlocked by AetherSpeedDebugAccess.unlocked.collectAsStateWithLifecycle()
     var uiSettingsExpanded by rememberSaveable { mutableStateOf(true) }
     var vpnSettingsExpanded by rememberSaveable { mutableStateOf(true) }
     var coreSettingsExpanded by rememberSaveable { mutableStateOf(true) }
+    var endpointSpeedExpanded by rememberSaveable { mutableStateOf(false) }
     var muxSettingsExpanded by rememberSaveable { mutableStateOf(false) }
     var observatorySettingsExpanded by rememberSaveable { mutableStateOf(false) }
     var advancedSettingsExpanded by rememberSaveable { mutableStateOf(true) }
@@ -119,7 +125,8 @@ fun SettingsScreen(
     var vpnInterfaceAddress by rememberMmkvString(AppConfig.PREF_VPN_INTERFACE_ADDRESS_CONFIG_INDEX, "0")
     var vpnMtu by rememberMmkvString(AppConfig.PREF_VPN_MTU, "")
 
-    var mux by rememberMmkvBool(AppConfig.PREF_MUX_ENABLED, false)
+    var mux by rememberMmkvBool(AppConfig.PREF_MUX_ENABLED, AppConfig.DEFAULT_MUX_ENABLED)
+    var aetherFastConnect by rememberMmkvBool(AppConfig.PREF_AETHER_FAST_CONNECT, AppConfig.DEFAULT_AETHER_FAST_CONNECT)
     var muxConcurrency by rememberMmkvString(AppConfig.PREF_MUX_CONCURRENCY, "8")
     var muxXudpConcurrency by rememberMmkvString(AppConfig.PREF_MUX_XUDP_CONCURRENCY, AppConfig.DEFAULT_MUX_XUDP_CONCURRENCY)
     var muxXudpQuic by rememberMmkvString(AppConfig.PREF_MUX_XUDP_QUIC, "reject")
@@ -459,6 +466,35 @@ fun SettingsScreen(
                     keyboardNumber = true,
                     onValueChanged = viewModel::setAetherListenPort
                 )
+                SettingsSwitchItem(
+                    title = stringResource(R.string.title_pref_aether_fast_connect),
+                    summary = stringResource(R.string.summary_pref_aether_fast_connect),
+                    checked = aetherFastConnect,
+                    onCheckedChange = { aetherFastConnect = it }
+                )
+                CollapsiblePreferenceGroupHeader(
+                    title = stringResource(R.string.aether_speed_title),
+                    expanded = endpointSpeedExpanded,
+                    onExpandedChange = { endpointSpeedExpanded = it },
+                )
+                if (endpointSpeedExpanded) endpointSpeed?.let { speed ->
+                    listOf(
+                        Triple(AetherSpeedSettings.Field.DOWNLOAD, R.string.aether_speed_download_kb, speed.downloadKb),
+                        Triple(AetherSpeedSettings.Field.UPLOAD, R.string.aether_speed_upload_kb, speed.uploadKb),
+                        Triple(AetherSpeedSettings.Field.PING, R.string.aether_speed_ping_limit, speed.maxPingMs),
+                        Triple(AetherSpeedSettings.Field.CONNECT, R.string.aether_speed_connect_timeout, speed.connectTimeoutSeconds),
+                        Triple(AetherSpeedSettings.Field.TIMEOUT, R.string.aether_speed_timeout, speed.timeoutSeconds),
+                        Triple(AetherSpeedSettings.Field.FIRST_BYTE, R.string.aether_speed_first_byte, speed.firstByteTimeoutSeconds),
+                    ).forEach { (field, label, value) ->
+                        SettingsEditItem(
+                            title = stringResource(label),
+                            value = value.toString(),
+                            keyboardNumber = true,
+                            onValueChanged = { viewModel.setEndpointSpeedSetting(field, it) },
+                        )
+                    }
+                    if (speedDebugUnlocked) AetherSpeedCycleControls(speed, onChange = viewModel::setEndpointSpeedSetting)
+                }
                 SettingsEditItem(
                     title = stringResource(R.string.title_pref_remote_dns),
                     value = remoteDns,

@@ -2,6 +2,7 @@ package com.v2ray.ang.ui.server
 
 import android.app.Application
 import android.util.Log
+import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.lifecycle.viewModelScope
 import com.v2ray.ang.AppConfig
@@ -13,17 +14,26 @@ import com.v2ray.ang.core.AetherIdentity
 import com.v2ray.ang.core.AetherIdentityManager
 import com.v2ray.ang.core.AetherIdentityStatus
 import com.v2ray.ang.core.AetherScanResult
+import com.v2ray.ang.core.AetherRouteRefresh
+import com.v2ray.ang.core.AetherSpeedResult
+import com.v2ray.ang.core.AetherSpeedSettings
 import com.v2ray.ang.core.ExitNodeOutbound
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.AetherProtocol
 import com.v2ray.ang.fmt.AetherFmt
 import com.v2ray.ang.ui.base.BaseViewModel
+import com.v2ray.ang.ui.compose.AetherSpeedDebugAccess
+import com.v2ray.ang.util.HttpUtil
+import com.v2ray.ang.util.LogUtil
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
 
 sealed interface AetherScanState {
@@ -77,6 +87,14 @@ data class AetherLogEntry(
     val text: AetherLogText,
 )
 
+internal data class AetherManualSpeedTest(
+    val visible: Boolean = false,
+    val settings: AetherSpeedSettings = AetherSpeedSettings(),
+    val running: Boolean = false,
+    val profile: ProfileItem? = null,
+    val results: List<AetherSpeedResult> = emptyList(),
+)
+
 class ServerAetherViewModel(
     application: Application,
     private val source: AetherEditorSource,
@@ -118,13 +136,18 @@ class ServerAetherViewModel(
 
     private val nextLogId = AtomicLong()
     private var scanJob: Job? = null
+    private var speedTestJob: Job? = null
+    private var logTapCount = 0
+    private var lastLogTap = 0L
+    private val _speedTest = MutableStateFlow(AetherManualSpeedTest())
+    internal val speedTest = _speedTest.asStateFlow()
 
     /** The check of the keys of a profile the screen asked for last, see [checkKeysBeforeSave]. */
     private var keysCheckJob: Job? = null
     private var reportedIdentity: AetherIdentityStatus? = null
 
     private val isBusy: Boolean
-        get() = _scanState.value == AetherScanState.Scanning
+        get() = _scanState.value == AetherScanState.Scanning || _speedTest.value.running
 
     init {
         viewModelScope.launch { _isCoreAvailable.value = source.isCoreAvailable() }
@@ -136,6 +159,54 @@ class ServerAetherViewModel(
 
     fun refreshSession() {
         viewModelScope.launch { _session.value = source.activeSession() }
+    }
+
+    internal fun onSpeedLogTap() {
+        if (_speedTest.value.visible) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastLogTap > 1_500L) logTapCount = 0
+        lastLogTap = now
+        if (++logTapCount == 7) {
+            AetherSpeedDebugAccess.unlock()
+            _speedTest.update { it.copy(visible = true) }
+        }
+    }
+
+    internal fun setSpeedTestSetting(field: AetherSpeedSettings.Field, input: String) {
+        val state = _speedTest.value
+        if (state.running) return
+        val settings = state.settings.withValue(field, input) ?: run {
+            field.minimum?.let { minimum ->
+                toastError(getApplication<Application>().getString(R.string.aether_speed_invalid, minimum))
+            } ?: toastError(R.string.aether_lab_test_invalid)
+            return
+        }
+        _speedTest.value = state.copy(settings = settings)
+    }
+
+    internal fun runSpeedTest(profile: ProfileItem) {
+        val state = _speedTest.value
+        if (!state.visible || isBusy) return
+        _speedTest.value = state.copy(running = true, profile = null, results = emptyList())
+        speedTestJob = viewModelScope.launch {
+            try {
+                val results = withContext(Dispatchers.IO) {
+                    AetherRouteRefresh.testProfile(getApplication<Application>(), profile, state.settings, allowScanFallback = true)
+                }
+                _speedTest.update { it.copy(profile = profile, results = results) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                LogUtil.w(AppConfig.TAG, "Aether: manual endpoint speed test failed", HttpUtil.privateDownloadError(e))
+                _speedTest.update { it.copy(profile = profile) }
+            } finally {
+                _speedTest.update { it.copy(running = false) }
+            }
+        }
+    }
+
+    internal fun cancelSpeedTest() {
+        speedTestJob?.cancel()
     }
 
     /**

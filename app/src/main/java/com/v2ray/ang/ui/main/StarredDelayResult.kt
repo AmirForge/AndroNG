@@ -25,15 +25,18 @@ import com.v2ray.ang.R
 import kotlin.math.sin
 
 @Composable
-internal fun StarredDelayResult() {
+internal fun StarredDelayResult(
+    updated: Boolean = false,
+    background: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+) {
     val progress = rememberInfiniteTransition(label = "Delay result pulse").animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(durationMillis = 1750, easing = LinearEasing)),
         label = "Delay result sparkles",
     )
-    val label = stringResource(R.string.real_delay_test_passed)
-    val lightCard = MaterialTheme.colorScheme.surfaceContainerLow.luminance() > 0.5f
+    val label = if (updated) null else stringResource(R.string.real_delay_test_passed)
+    val lightCard = background.luminance() > 0.5f
     val sparkle = remember {
         Path().apply {
             moveTo(0f, -1f)
@@ -47,7 +50,7 @@ internal fun StarredDelayResult() {
             close()
         }
     }
-    Canvas(Modifier.size(width = 39.dp, height = 16.dp).semantics { contentDescription = label }) {
+    Canvas(Modifier.size(width = 39.dp, height = 16.dp).semantics { if (label != null) contentDescription = label }) {
         val pink = Color(0xFFF8A6CF)
         val middle = Offset(size.width * 0.58f, size.height * 0.52f)
         val motion = progress.value

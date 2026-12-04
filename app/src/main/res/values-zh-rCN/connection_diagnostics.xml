@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connection_diagnostics_title">网络与线路</string>
+    <string name="connection_diagnostics_network">直连网络</string>
+    <string name="connection_diagnostics_unknown_network">未知网络</string>
+    <string name="connection_diagnostics_route">线路</string>
+    <string name="connection_diagnostics_saved">已保存的线路</string>
+    <string name="connection_diagnostics_standard">常规线路</string>
+    <string name="connection_diagnostics_fallback">常规线路 · 回退</string>
+    <string name="connection_diagnostics_pending">正在验证隧道流量…</string>
+    <string name="connection_diagnostics_verified">流量已通过隧道</string>
+    <string name="connection_diagnostics_verified_with_time">流量已通过隧道 · %1$d 毫秒</string>
+    <string name="connection_diagnostics_failed">隧道流量验证失败</string>
+    <string name="connection_diagnostics_network_and_asn">%1$s · AS%2$d</string>
+    <string name="connection_diagnostics_asn">AS%1$d</string>
+</resources>

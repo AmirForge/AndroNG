@@ -7,60 +7,83 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.system.OsConstants
 import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.contracts.IDialerService
 import com.v2ray.ang.contracts.ServiceControl
 import com.v2ray.ang.dto.ConnectionTestResult
+import com.v2ray.ang.dto.AetherRouteDiagnostics
+import com.v2ray.ang.dto.AetherRouteDiagnostics.Outcome
 import com.v2ray.ang.dto.OutboundTrafficStat
 import com.v2ray.ang.dto.SubscriptionUpdateMessage
 import com.v2ray.ang.dto.TestServiceMessage
+import com.v2ray.ang.dto.UrlContentRequest
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.BrowserDialerMode
+import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.extension.delay
 import com.v2ray.ang.extension.isNotNullEmpty
 import com.v2ray.ang.handler.ControlPanelRepository
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
+import com.v2ray.ang.handler.ProSubscriptionStore
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.handler.OfflineIpCountry
 import com.v2ray.ang.handler.SpeedtestManager
 import com.v2ray.ang.helper.MessageHelper
+import com.v2ray.ang.service.CoreVpnService
 import com.v2ray.ang.service.DialerNativeService
 import com.v2ray.ang.service.DialerWebviewService
 import com.v2ray.ang.service.NetworkMonitor
 import com.v2ray.ang.util.LogUtil
+import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.ProcessFinder
 import java.util.concurrent.atomic.AtomicLong
 import java.lang.ref.SoftReference
 import java.net.InetSocketAddress
+import java.io.File
 
 object CoreServiceManager {
 
     private const val AETHER_WARM_UP_MS = 30_000L
+    private const val QUICK_CONNECTION_TEST_TIMEOUT_MS = 2_500
+    private const val AETHER_CONNECTION_TEST_TIMEOUT_MS = 9_000
+    private const val EXIT_IP_TEST_TIMEOUT_MS = 3_000
 
     private val coreController: CoreController = CoreNativeManager.newCoreController(CoreCallback())
     private val mMsgReceive = ReceiveMessageHandler()
     private var currentConfig: ProfileItem? = null
+    private var currentProfileGuid: String? = null
+    @Volatile private var currentCoreContent: String? = null
 
     /** The Aether core the running configuration depends on, null when it has no Aether outbound. */
-    private var currentAether: AetherCore? = null
+    @Volatile private var currentAether: AetherCore? = null
+    @Volatile private var configuredAether: AetherCore? = null
+    @Volatile private var currentAetherKeys: File? = null
     private var processFinder: XrayProcessFinder? = null
     private var browserDialer: IDialerService? = null
 
@@ -74,6 +97,14 @@ object CoreServiceManager {
     private val aetherScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var aetherWarmUpJob: Job? = null
     private var aetherHealthJob: Job? = null
+    private var aetherRefreshJob: Job? = null
+    private data class ImmediateRouteRefresh(val deadlineMs: Long, val cardGuid: String?)
+    private val immediateRouteRefresh = java.util.concurrent.atomic.AtomicReference<ImmediateRouteRefresh?>()
+    private var aetherIdentityJob: Job? = null
+    @Volatile private var routeLearningNetwork: Network? = null
+    @Volatile private var routeDiagnostics: AetherRouteDiagnostics? = null
+    private var subscriptionRecoveryJob: Job? = null
+    private var routeSwitchGeneration: Long? = null
     private val aetherGeneration = AtomicLong(0L)
     private val smartRecoveryBudget = SmartRecoveryBudget()
 
@@ -188,7 +219,8 @@ object CoreServiceManager {
         goesOn: () -> Boolean = { true },
     ): Boolean {
         val guid = MmkvManager.getSelectServer() ?: error("No server selected")
-        val config = MmkvManager.decodeServerConfig(guid) ?: error("Failed to decode server config")
+        val config = MmkvManager.decodeServerConfig(guid)?.let(ManagedConnectionPolicy::effectiveProfile)
+            ?: error("Failed to decode server config")
 
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting core loop for ${config.remarks}")
         val result = CoreConfigManager.getV2rayConfig(service, guid)
@@ -216,7 +248,11 @@ object CoreServiceManager {
         // One core serves every Aether outbound of the configuration: the selected profile itself, a hop
         // of its chain, a routing target, a policy-group member, or the SOCKS outbounds of a custom
         // configuration that asks for it with aetherCommand. It listens on the port its arguments name.
-        val aether = result.aetherCore
+        val configured = result.aetherCore
+        val retained = if (isReload && guid == currentProfileGuid) {
+            ReloadOutcome.retainAetherRoute(configured, configuredAether, currentAether, currentAetherKeys)
+        } else null
+        val aether = retained?.core ?: configured
         if (aether != null) {
             if (!AetherCoreManager.isSupported(service)) {
                 throw StartFailure(service.getString(R.string.aether_unsupported_abi))
@@ -238,7 +274,7 @@ object CoreServiceManager {
         }
 
         try {
-            launchNativeCore(service, guid, config, aether, result.content, vpnInterface, isReload)
+            launchNativeCore(service, guid, config, configured, retained, result.content, vpnInterface, isReload)
         } catch (e: Exception) {
             // Setup failed after this attempt spawned the Aether process; release it with the rest.
             AetherCoreManager.stop()
@@ -305,14 +341,19 @@ object CoreServiceManager {
         service: Service,
         guid: String,
         config: ProfileItem,
-        aether: AetherCore?,
+        configured: AetherCore?,
+        retained: ReloadOutcome.RetainedAetherRoute?,
         content: String,
         vpnInterface: ParcelFileDescriptor?,
         isReload: Boolean,
     ) {
         val generation = aetherGeneration.incrementAndGet()
+        val aether = retained?.core ?: configured
         currentConfig = config
+        currentProfileGuid = guid
+        configuredAether = configured
         currentAether = aether
+        currentAetherKeys = retained?.keys
         var tunFd = vpnInterface?.fd ?: 0
         val dialerMode = BrowserDialerMode.from(config.browserDialerMode)
         val dialerAddr = if (dialerMode != null) {
@@ -328,18 +369,27 @@ object CoreServiceManager {
         if (dialerAddr.isNotNullEmpty()) {
             CoreNativeManager.reconcileBrowserDialer(dialerAddr)
         }
-        coreController.startLoop(content, tunFd)
-
-        if (!isRunning()) {
-            error("Core failed to start")
+        synchronized(coreController) {
+            coreController.startLoop(content, tunFd)
+            check(isRunning()) { "Core failed to start" }
+            currentCoreContent = content
         }
+        val routeNetwork = if (supportsScheduledRoute(service, config, aether)) AetherRouteRefresh.directNetwork(service) else null
 
         // The Aether core dials out through an inbound of Xray, which listens once the start returns, so
         // the core starts after it rather than spending its first dials on a port nobody listens on yet.
         if (aether != null) {
             // The tests were told to stop as this start began; the session's core waits for their cores to be gone.
             aetherExitHandled = false
-            AetherCoreManager.start(service, aether, afterProbes = !isReload) { onAetherExit(guid, generation) }
+            if (retained != null) {
+                LogUtil.i(AppConfig.TAG, "Aether: reloading with the confirmed refreshed route")
+            }
+            AetherCoreManager.start(
+                service, aether, afterProbes = !isReload,
+                profileGuid = guid.takeIf { retained == null && config.configType == EConfigType.AETHER && config.aetherCommand.isNullOrBlank() },
+                keysDir = retained?.keys,
+                directNetwork = routeNetwork,
+            ) { onAetherExit(guid, generation) }
         }
 
         if (browserDialer != null) {
@@ -361,10 +411,13 @@ object CoreServiceManager {
         }
 
         if (aether != null) {
-            announceAetherWarmUp(service, guid, isReload, generation)
-        } else if (!isReload) {
-            announceStartSuccess(service)
+            announceAetherWarmUp(service, guid, isReload, generation, routeNetwork)
+        } else {
+            publishRouteDiagnostics(service, null)
+            if (!isReload) announceStartSuccess(service)
+            else MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_RUNNING, connectedProfile(service) ?: "")
         }
+        startSubscriptionRecoveryWatch(service, guid, config)
         NotificationManager.startSpeedNotification()
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core started successfully")
     }
@@ -375,13 +428,24 @@ object CoreServiceManager {
      * running right away, the main screen and the notification show the connecting state, and the
      * start-success signal follows once the Aether SOCKS listener accepts connections.
      */
-    private fun announceAetherWarmUp(service: Service, guid: String, isReload: Boolean, generation: Long) {
+    private fun announceAetherWarmUp(service: Service, guid: String, isReload: Boolean, generation: Long, network: Network?) {
         val connecting = service.getString(R.string.aether_core_connecting)
         MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_RUNNING, "")
         MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_CONNECTING, connecting)
         NotificationManager.setStatusLine(connecting)
         val core = currentAether
         val owner = networkMonitor
+        publishRouteDiagnostics(service, AetherRouteDiagnostics())
+        if (network != null) {
+            aetherIdentityJob = aetherScope.launch {
+                val identity = AetherNetworkMemory.identify(service, network) ?: return@launch
+                withContext(Dispatchers.Main.immediate) {
+                    if (ownsRoute(service, generation, network)) {
+                        routeDiagnostics?.let { publishRouteDiagnostics(service, it.withNetwork(identity)) }
+                    }
+                }
+            }
+        }
         aetherWarmUpJob = aetherScope.launch {
             var listening = false
             while (isActive && !listening && AetherCoreManager.isRunning) {
@@ -410,14 +474,34 @@ object CoreServiceManager {
                     NotificationManager.setStatusLine(null)
                     // A smart recovery can complete the original foreground connect request as well.
                     announceStartSuccess(service)
+                    routeLearningNetwork = network
+                    AetherCoreManager.routeSnapshot()?.let { route ->
+                        publishRouteDiagnostics(service, (routeDiagnostics ?: AetherRouteDiagnostics()).copy(source = route.source))
+                    }
                     startSmartHealthWatch(service, guid)
+                    startRouteRefresh(service, guid)
                 }
             }
         }
     }
 
+    private fun publishRouteDiagnostics(service: Service, value: AetherRouteDiagnostics?) {
+        val visible = if (BuildConfig.DEBUG) value else value?.let {
+            AetherRouteDiagnostics(operatorName = it.operatorName, asn = it.asn)
+        }
+        routeDiagnostics = visible
+        MessageHelper.sendMsg2UI(service, AppConfig.MSG_AETHER_ROUTE_DIAGNOSTICS, visible ?: "")
+    }
+
+    private fun AetherRouteDiagnostics.withNetwork(identity: AetherNetworkIdentity?) =
+        if (identity == null) this else copy(operatorName = identity.isp, asn = identity.asn)
+
+    private fun ownsRoute(service: Service, generation: Long, network: Network?): Boolean =
+        generation == aetherGeneration.get() && getService() === service && isRunning() &&
+            (network == null || AetherRouteRefresh.directNetwork(service) == network)
+
     private fun announceStartSuccess(service: Service) {
-        MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
+        MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, connectedProfile(service) ?: "")
         val context = service.applicationContext
         installationScope.launch {
             try {
@@ -430,9 +514,33 @@ object CoreServiceManager {
         }
     }
 
+    private fun connectedProfile(service: Service): com.v2ray.ang.dto.ConnectedProfile? {
+        val profile = currentConfig ?: return null
+        val guid = currentProfileGuid ?: return null
+        return com.v2ray.ang.dto.ConnectedProfile(
+            guid, profile.remarks, profile.subscriptionId,
+            supportsScheduledRoute(service, profile, currentAether),
+        )
+    }
+
+    private fun supportsScheduledRoute(service: Service, profile: ProfileItem, core: AetherCore?): Boolean =
+        service is com.v2ray.ang.service.CoreVpnService && profile.configType == EConfigType.AETHER &&
+            profile.aetherCommand.isNullOrBlank() && core != null &&
+            AetherCoreManager.torModeOf(core.arguments) == com.v2ray.ang.enums.AetherTor.OFF &&
+            AetherCoreManager.psiphonModeOf(core.arguments) == com.v2ray.ang.enums.AetherPsiphon.OFF
+
     private fun isAetherWarmingUp(): Boolean = aetherWarmUpJob?.isActive == true
 
     private fun cancelAetherWarmUp() {
+        aetherIdentityJob?.cancel()
+        aetherIdentityJob = null
+        routeLearningNetwork = null
+        subscriptionRecoveryJob?.cancel()
+        subscriptionRecoveryJob = null
+        aetherRefreshJob?.cancel()
+        aetherRefreshJob = null
+        immediateRouteRefresh.set(null)
+        NotificationManager.setRouteRefreshAvailable(false)
         aetherHealthJob?.cancel()
         aetherHealthJob = null
         aetherWarmUpJob?.cancel()
@@ -440,33 +548,563 @@ object CoreServiceManager {
         NotificationManager.setStatusLine(null)
     }
 
+    private fun startSubscriptionRecoveryWatch(service: Service, guid: String, profile: ProfileItem) {
+        if (service !is com.v2ray.ang.service.CoreVpnService || profile.subscriptionId.isBlank()) return
+        subscriptionRecoveryJob = aetherScope.launch {
+            var failedTarget: String? = null
+            while (isActive && currentConfig === profile && getService() === service) {
+                delay(30_000L)
+                val owner = networkMonitor
+                val target = subscriptionReplacement(guid, profile)?.takeIf { it.second.aetherSetupPending != true }
+                if (target == null || owner == null || !owner.hasUpstream || !isRunning() || isReloading || isAetherWarmingUp()) {
+                    failedTarget = null
+                    continue
+                }
+                if (measureCurrentDelay(quick = false).delayMillis >= 0) {
+                    failedTarget = null
+                    continue
+                }
+                val retry = failedTarget == target.first && subscriptionReplacement(guid, profile) == target
+                failedTarget = target.first
+                if (retry && withContext(Dispatchers.Main.immediate) {
+                        getService() === service && networkMonitor === owner && currentConfig === profile &&
+                            owner.hasUpstream && isRunning() && !isReloading && owner.requestRecovery()
+                    }
+                ) return@launch
+            }
+        }
+    }
+
     private fun startSmartHealthWatch(service: Service, guid: String) {
         aetherHealthJob?.cancel()
         val core = currentAether?.takeIf { it.smartSelection } ?: return
         val owner = networkMonitor ?: return
+        val generation = aetherGeneration.get()
         aetherHealthJob = aetherScope.launch {
             while (isActive && networkMonitor === owner && currentAether === core && isRunning()) {
                 kotlinx.coroutines.delay(20_000L)
-                if (isReloading || !owner.hasUpstream) continue
-                val healthy = try {
-                    val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(6)
-                    AetherDelayTester.cancellableRequestDelay(core.port, SettingsManager.getDelayTestUrl(), deadline, firstSuccess = true) >= 0
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: Exception) {
-                    LogUtil.w(AppConfig.TAG, "Smart selection health check failed, mode=${service.javaClass.simpleName}, guid=$guid",
-                        com.v2ray.ang.util.HttpUtil.privateDownloadError(error))
-                    false
+                if (isReloading || !owner.hasUpstream || AetherRouteRefresh.read().enabled) continue
+                val primary = SettingsManager.getDelayTestUrl()
+                val fallback = if (primary == AppConfig.DELAY_TEST_URL_CLOUDFLARE) {
+                    SettingsManager.getDelayTestUrl(true)
+                } else {
+                    AppConfig.DELAY_TEST_URL_CLOUDFLARE
                 }
-                if (smartRecoveryBudget.observe(healthy) && smartRecoveryBudget.claimAttempt()) {
-                    ContextCompat.getMainExecutor(service).execute {
-                        if (networkMonitor === owner && currentAether === core && isRunning() && !isReloading) {
-                            owner.requestRecovery()
+                val healthy = SmartRecoveryBudget.probeHealthy(primary, fallback) { url ->
+                    try {
+                        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(6)
+                        AetherDelayTester.cancellableRequestDelay(core.port, url, deadline, firstSuccess = true) > 0
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        LogUtil.w(AppConfig.TAG, "Smart selection health check failed, mode=${service.javaClass.simpleName}, guid=$guid",
+                            com.v2ray.ang.util.HttpUtil.privateDownloadError(error))
+                        false
+                    }
+                }
+                val recoveryScheduled = withContext(Dispatchers.Main) {
+                    networkMonitor === owner && generation == aetherGeneration.get() && currentAether === core &&
+                        owner.hasUpstream && isRunning() && !isReloading && smartRecoveryBudget.observe(healthy) &&
+                        smartRecoveryBudget.claimAttempt() && owner.requestRecovery()
+                }
+                if (recoveryScheduled) return@launch
+            }
+        }
+    }
+
+    private fun startRouteRefresh(service: Service, guid: String) {
+        aetherRefreshJob?.cancel()
+        val profile = currentConfig ?: return
+        if (!supportsScheduledRoute(service, profile, currentAether)) return
+        NotificationManager.setRouteRefreshAvailable(true)
+
+        aetherRefreshJob = aetherScope.launch {
+            var attempted: Triple<AetherRouteRefresh, Long, android.net.Network>? = null
+            val group = profile.subscriptionId.orEmpty()
+            var managed = ManagedConnectionPolicy.read(group)
+            var nextPolicyPoll = 0L
+            fun schedule() = AetherRouteRefresh.read().let { managed?.schedule(it) ?: it }
+            fun speedSettings() = AetherSpeedSettings.read().let { local -> managed?.let { it.speed(it.speed(local), "auto") } ?: local }
+            while (isActive && isRunning()) {
+                val network = AetherRouteRefresh.directNetwork(service)
+                if (network != null && SystemClock.elapsedRealtime() >= nextPolicyPoll && immediateRouteRefresh.get() == null) {
+                    nextPolicyPoll = SystemClock.elapsedRealtime() + 30_000L
+                    try {
+                        val panel = ControlPanelRepository(service, network)
+                        val token = ProSubscriptionStore.tokenFor(group)
+                        val data = kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+                            panel.syncConnectionPolicy(token, managed?.acknowledge())
+                        }
+                        val updated = data?.let { ManagedConnectionPolicy.receive(it, managed, System.currentTimeMillis()) }
+                        if (updated != null && updated != managed && updated.save(group)) {
+                            managed = updated
+                            attempted = null
+                            if (token != null && updated.revision != "0.0") {
+                                val latest = kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+                                    panel.syncConnectionPolicy(token, updated.acknowledge())
+                                }?.let { ManagedConnectionPolicy.receive(it, updated, System.currentTimeMillis()) }
+                                if (latest != null && latest != updated && latest.save(group)) managed = latest
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (e: Exception) {
+                        LogUtil.w(AppConfig.TAG, "Aether: connection policy sync failed, guid=$guid", HttpUtil.privateDownloadError(e))
+                    }
+                }
+                val applied = managed?.applied()
+                if (applied != null && applied != managed && applied.save(group)) managed = applied
+                val settings = schedule()
+                val now = System.currentTimeMillis()
+                val due = settings.nextDue(now)
+                val active = currentAether
+                val speed = speedSettings()
+                val leadMs = managed?.number("autoPrepareAheadSeconds", 0..86400)?.times(1000L) ?: AetherRouteRefresh.PREPARE_AHEAD_MS
+                val reserveMs = managed?.number("autoReserveSeconds", 0..86400)?.times(1000L) ?: AetherRouteRefresh.PREPARATION_RESERVE_MS
+                val cleanupMs = managed?.number("autoCleanupSeconds", 0..86400)?.times(1000L) ?: 2_000L
+                val marginMs = reserveMs + cleanupMs
+                val prepareMs = maxOf(leadMs, speed.cycleTimeoutMs.coerceAtMost(Long.MAX_VALUE - marginMs) + marginMs)
+                val validationMs = managed?.number("refreshValidationSeconds", 1..86400)?.times(1000L) ?: 14_000L
+                val confirmationKb = managed?.number("refreshConfirmDownloadKb", 0..2_000_000) ?: 0
+                val request = immediateRouteRefresh.get()
+                val notificationDeadline = request?.deadlineMs ?: 0L
+                val notificationRefresh = request != null
+                val cardRefresh = request?.cardGuid != null
+                val managedTest = managed?.takeIf {
+                    !notificationRefresh && it.pendingTest && network != null && active != null && !isReloading
+                }
+                if (notificationRefresh || managedTest != null) {
+                    val trace = AetherRouteRefresh.Companion.Trace(if (cardRefresh) "card" else if (notificationRefresh) "notification" else "managed")
+                    var outcome: String? = null
+                    try {
+                        val allowed = !notificationRefresh || managed?.flag(if (cardRefresh) "cardEnabled" else "notificationEnabled") != false
+                        if (allowed && active != null && network != null && !isReloading && (!cardRefresh || request?.cardGuid == guid)) {
+                            if (managedTest != null) withContext(Dispatchers.Main.immediate) {
+                                NotificationManager.setRouteRefreshBusy(true)
+                            }
+                            val activeKeys = currentAetherKeys
+                            fun stillCurrent() = getService() === service && currentAether === active &&
+                                AetherRouteRefresh.directNetwork(service) == network && isRunning() &&
+                                schedule().ipv6Only == settings.ipv6Only &&
+                                (notificationRefresh || speedSettings() == speed)
+                            val refreshSpeed = if (notificationRefresh) {
+                                (managed?.speed(AetherSpeedSettings.quickScanDefaults, if (cardRefresh) "card" else "notification")
+                                    ?: AetherSpeedSettings.quickScanDefaults).forSuperTurbo()
+                            } else speed
+                            val scanBudget = if (notificationRefresh) {
+                                minOf(refreshSpeed.cycleTimeoutMs,
+                                    (AetherRouteRefresh.notificationTimeLeftMs(notificationDeadline, SystemClock.elapsedRealtime()) -
+                                        refreshSpeed.connectTimeoutMs).coerceAtLeast(0L))
+                            } else speed.cycleTimeoutMs
+                            trace.log("request_budget scan_ms=$scanBudget")
+                            val candidate = AetherRouteRefresh.prepare(
+                                service, profile, active, activeKeys, settings.ipv6Only,
+                                refreshSpeed,
+                                asn = if (cardRefresh) AetherNetworkMemory.cached(service, network)?.asn else null,
+                                budgetMs = scanBudget,
+                                targetCount = if (notificationRefresh) 1
+                                    else managed?.endpointCount("auto") ?: AetherRouteRefresh.REFRESH_CANDIDATES,
+                                trace = trace, compareActive = !notificationRefresh, cardRefresh = cardRefresh,
+                                requireFullDownload = notificationRefresh, canMeasure = ::stillCurrent,
+                            )
+                            if (candidate != null && stillCurrent()) {
+                                switchScheduledRoute(service, guid, AetherCoreManager.activeRoute(active),
+                                    activeKeys, candidate, network, trace,
+                                    deadlineMs = notificationDeadline.takeIf { notificationRefresh },
+                                    confirmationKb = if (candidate.scanFallback) 0 else confirmationKb,
+                                    validationCapMs = if (cardRefresh) minOf(validationMs, refreshSpeed.connectTimeoutMs) else validationMs,
+                                    canSwitch = ::stillCurrent)
+                            } else if (notificationRefresh) {
+                                trace.log("notification_kept reason=no_replacement_within_scan_budget")
+                            }
+                            if (getService() === service && AetherRouteRefresh.directNetwork(service) == network && isRunning()) {
+                                outcome = if (candidate != null && currentAether === candidate.core) "switched" else "kept"
+                            }
+                        } else {
+                            trace.log("request_skipped active=${active != null} direct_network=${network != null} reloading=$isReloading")
+                        }
+                        trace.log("request_end outcome=${outcome ?: "context_changed"}")
+                    } catch (cancelled: CancellationException) {
+                        trace.log("request_end outcome=cancelled")
+                        throw cancelled
+                    } catch (e: Exception) {
+                        LogUtil.w(AppConfig.TAG, "Aether: immediate route refresh failed, guid=$guid",
+                            HttpUtil.privateDownloadError(e))
+                        trace.log("request_end outcome=error type=${e.javaClass.simpleName}")
+                        outcome = "error"
+                    } finally {
+                        val refreshJob = coroutineContext[Job]
+                        withContext(NonCancellable + Dispatchers.Main.immediate) {
+                            if (aetherRefreshJob === refreshJob && getService() === service) {
+                                val finishedNotification = notificationRefresh &&
+                                    immediateRouteRefresh.compareAndSet(request, null)
+                                if (finishedNotification && cardRefresh) {
+                                    MessageHelper.sendMsg2UI(service, AppConfig.MSG_AETHER_CARD_REFRESH_RESULT, outcome == "switched")
+                                }
+                                if (finishedNotification || managedTest != null && immediateRouteRefresh.get() == null) {
+                                    NotificationManager.setRouteRefreshBusy(false)
+                                }
+                            }
                         }
                     }
-                    return@launch
+                    if (managedTest != null && outcome != null && getService() === service) {
+                        val finished = managedTest.finished(outcome)
+                        if (finished.save(group)) {
+                            managed = finished
+                            nextPolicyPoll = 0L
+                        } else delay(2_000L)
+                    }
+                    continue
+                }
+                val debugTimePending = BuildConfig.DEBUG && settings.pendingDebugDue(now) != null
+                if ((!settings.enabled && !debugTimePending) || active == null || network == null || isReloading ||
+                    attempted == Triple(settings, due, network) || due - now > prepareMs
+                ) {
+                    kotlinx.coroutines.delay(2_000L)
+                    continue
+                }
+                val activeKeys = currentAetherKeys
+                fun scheduledReplacement() = subscriptionReplacement(guid, profile)?.takeIf {
+                    it.second.configType == EConfigType.AETHER && it.second.aetherCommand.isNullOrBlank()
+                }
+                val replacement = scheduledReplacement()
+                fun changeReason(): String? = when {
+                    immediateRouteRefresh.get() != null -> "notification_request"
+                    schedule() != settings -> "schedule_changed"
+                    speedSettings() != speed -> "test_settings_changed"
+                    AetherRouteRefresh.directNetwork(service) != network -> "direct_network_changed"
+                    currentAether !== active -> "active_core_changed"
+                    !isRunning() -> "core_stopped"
+                    scheduledReplacement() != replacement -> "subscription_target_changed"
+                    else -> null
+                }
+                fun unchanged() = changeReason() == null
+                val trace = AetherRouteRefresh.Companion.Trace(if (debugTimePending) "debug-time" else "scheduled")
+                trace.log("scheduled_start due=${java.time.Instant.ofEpochMilli(due)} remaining_ms=${due - now} " +
+                    "interval_min=${settings.intervalMinutes} reserve_ms=$reserveMs")
+                val candidate = coroutineScope {
+                    val preparing = async {
+                        try {
+                            val identity = AetherNetworkMemory.cached(service, network)
+                            AetherRouteRefresh.prepare(
+                                service, replacement?.second ?: profile, active, activeKeys, settings.ipv6Only, speed,
+                                asn = identity?.asn, replacement = replacement != null,
+                                budgetMs = minOf(speed.cycleTimeoutMs, (due - System.currentTimeMillis() - marginMs).coerceAtLeast(0)),
+                                targetCount = managed?.endpointCount("auto") ?: AetherRouteRefresh.REFRESH_CANDIDATES,
+                                trace = trace, scheduledComparison = true,
+                                activeProfile = profile.takeIf { replacement != null },
+                                canMeasure = ::unchanged,
+                            )
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (e: Exception) {
+                            trace.log("preparation_error type=${e.javaClass.simpleName}")
+                            LogUtil.w(AppConfig.TAG, "Aether: scheduled preparation failed, guid=$guid",
+                                HttpUtil.privateDownloadError(e))
+                            null
+                        }
+                    }
+                    val cutoff = due - reserveMs
+                    while (!preparing.isCompleted && unchanged() && System.currentTimeMillis() < cutoff) {
+                        kotlinx.coroutines.delay(500L)
+                    }
+                    if (!preparing.isCompleted) {
+                        trace.log("preparation_cancelled reason=${changeReason() ?: "switch_reserve_reached"}")
+                        preparing.cancel()
+                        null
+                    } else preparing.await()
+                }
+                if (immediateRouteRefresh.get() != null) {
+                    trace.log("scheduled_end outcome=notification_request")
+                    continue
+                }
+                attempted = Triple(settings, due, network)
+                if (candidate == null || System.currentTimeMillis() >= due - reserveMs) {
+                    val reason = changeReason() ?: if (candidate == null) "no_replacement_selected" else "switch_reserve_reached"
+                    trace.log("scheduled_end outcome=kept reason=$reason")
+                    continue
+                }
+                trace.log("waiting_to_switch route=${trace.routeId(candidate.result)} remaining_ms=${due - System.currentTimeMillis()}")
+                while (unchanged() && System.currentTimeMillis() < due) {
+                    kotlinx.coroutines.delay((due - System.currentTimeMillis()).coerceIn(1L, 500L))
+                }
+                if (!isReloading && unchanged() && System.currentTimeMillis() - due in 0L..1_500L) {
+                    if (candidate.onlyIfActiveDown) {
+                        val primary = SettingsManager.getDelayTestUrl()
+                        val secondary = if (primary == AppConfig.DELAY_TEST_URL_CLOUDFLARE) {
+                            SettingsManager.getDelayTestUrl(true)
+                        } else AppConfig.DELAY_TEST_URL_CLOUDFLARE
+                        val healthy = try {
+                            SmartRecoveryBudget.probeHealthy(primary, secondary) { url ->
+                                AetherDelayTester.cancellableRequestDelay(
+                                    active.port, url,
+                                    System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2), firstSuccess = true,
+                                ) > 0
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            LogUtil.w(AppConfig.TAG, "Aether: scheduled live-route check failed, guid=$guid", HttpUtil.privateDownloadError(error))
+                            true
+                        }
+                        if (healthy || !unchanged() || isReloading) {
+                            trace.log("scheduled_end outcome=kept reason=" + if (healthy) "active_healthy_no_better_score" else "context_changed")
+                            continue
+                        }
+                    }
+                    if (replacement == null) {
+                        switchScheduledRoute(
+                            service, guid, AetherCoreManager.activeRoute(active), activeKeys,
+                            candidate, network, trace, validationCapMs = validationMs, confirmationKb = confirmationKb,
+                            reconnectVpn = true,
+                            canSwitch = ::unchanged,
+                        )
+                        if (currentAether === candidate.core && AetherRouteRefresh.directNetwork(service) == network) {
+                            updateSharedScheduledEndpoint(guid, profile, candidate.result, settings.ipv6Only, trace)
+                        }
+                    } else {
+                        val (targetGuid, original) = replacement
+                        val updated = original.copy().also { AetherScanner.applyScan(it, candidate.result) }
+                        if (MmkvManager.updateAetherEndpoint(targetGuid, original, updated) &&
+                            MmkvManager.getSelectServer() == targetGuid && currentAether === active &&
+                            !isReloading && isRunning()
+                        ) {
+                            val requested = networkMonitor?.requestRecovery() == true
+                            trace.log("subscription_replacement reload_requested=$requested")
+                            if (requested) updateSharedScheduledEndpoint(targetGuid, original, candidate.result, settings.ipv6Only, trace)
+                        } else {
+                            trace.log("subscription_replacement reload_requested=false reason=profile_changed_or_write_failed")
+                        }
+                    }
+                } else {
+                    val reason = changeReason() ?: if (isReloading) "reload_in_progress" else "missed_due_window"
+                    trace.log("scheduled_end outcome=kept reason=$reason")
                 }
             }
         }
+    }
+
+    private fun updateSharedScheduledEndpoint(
+        activeGuid: String, source: ProfileItem, candidate: AetherScanResult, ipv6Only: Boolean,
+        trace: AetherRouteRefresh.Companion.Trace,
+    ) {
+        val free = AppConfig.ANDROMEDA_SUBSCRIPTION_ID
+        val freeProfiles = MmkvManager.decodeServerList(free)
+        if (freeProfiles.isEmpty()) return
+        val subscribedProfiles = MmkvManager.decodeSubscriptions().asSequence()
+            .filter { it.guid != free && it.subscription.enabled }
+            .flatMap { MmkvManager.decodeServerList(it.guid).asSequence() }
+            .toList()
+        if (subscribedProfiles.isEmpty()) return
+        // The active route already runs with its matching key. Updating its saved fallback here
+        // would invalidate the configured-core check that retains that route through a reload.
+        val updates = (freeProfiles + subscribedProfiles).distinct().filterNot { it == activeGuid }
+            .mapNotNull { guid ->
+                val original = MmkvManager.decodeServerConfig(guid) ?: return@mapNotNull null
+                val scanProfile = AetherRouteRefresh.forEndpointScan(original, ipv6Only)
+                if (!AetherRouteRefresh.canShareEndpoint(source, scanProfile, candidate)) return@mapNotNull null
+                val updated = original.copy().also { AetherScanner.applyScan(it, candidate) }
+                if (updated == original) null else guid to (original to updated)
+            }.toMap()
+        if (updates.isNotEmpty()) {
+            val saved = MmkvManager.updateAetherEndpoints(updates)
+            trace.log("shared_scheduled_endpoint profiles=${updates.size} saved=$saved")
+        }
+    }
+
+    private fun subscriptionReplacement(activeGuid: String, activeProfile: ProfileItem): Pair<String, ProfileItem>? {
+        val selected = MmkvManager.getSelectServer()?.takeIf { it != activeGuid } ?: return null
+        val subscription = activeProfile.subscriptionId.takeIf(String::isNotBlank) ?: return null
+        if (activeGuid in MmkvManager.decodeServerList(subscription)) return null
+        val profile = MmkvManager.decodeServerConfig(selected) ?: return null
+        if (profile.subscriptionId != subscription) return null
+        return selected to profile
+    }
+
+    private suspend fun switchScheduledRoute(
+        service: Service,
+        guid: String,
+        previous: AetherCore,
+        previousKeys: File?,
+        candidate: AetherRouteRefresh.Companion.Prepared,
+        network: Network,
+        trace: AetherRouteRefresh.Companion.Trace,
+        deadlineMs: Long? = null,
+        validationCapMs: Long = 14_000L,
+        confirmationKb: Int = 0,
+        reconnectVpn: Boolean = false,
+        canSwitch: () -> Boolean,
+    ) {
+        val vpn = if (reconnectVpn) (service as? CoreVpnService ?: return) else null
+        val xrayContent = if (vpn != null) currentCoreContent ?: return else null
+        val route = trace.routeId(candidate.result)
+        val accepted = java.util.concurrent.atomic.AtomicBoolean()
+        fun remainingMs() = deadlineMs?.let {
+            AetherRouteRefresh.notificationTimeLeftMs(it, SystemClock.elapsedRealtime())
+        } ?: Long.MAX_VALUE
+        var claimedGeneration: Long? = null
+        var candidateStarted = false
+        var validated = false
+        var vpnReady = vpn == null
+
+        try {
+            withContext(Dispatchers.Main.immediate) {
+                if (isReloading || !canSwitch() || getService() !== service || remainingMs() <= 0L) return@withContext
+                val next = aetherGeneration.incrementAndGet()
+                claimedGeneration = next
+                routeSwitchGeneration = next
+                isReloading = true
+                aetherExitHandled = false
+            }
+            val generation = claimedGeneration
+            if (generation == null) {
+                val reason = if (remainingMs() <= 0L) "request_deadline" else "reload_or_context_changed"
+                trace.log("switch_end route=$route outcome=skipped reason=$reason")
+                return
+            }
+            if (vpn != null && xrayContent != null) {
+                trace.log("vpn_reconnect_start route=$route")
+                vpnReady = restartVpnTransport(vpn, guid, xrayContent, generation)
+                trace.log("vpn_reconnect_end route=$route ready=$vpnReady")
+                if (!vpnReady) return
+            }
+            val started = withContext(Dispatchers.Main.immediate) {
+                if (!ownsRouteSwitch(service, generation) || !canSwitch() || remainingMs() <= 0L) return@withContext false
+                candidateStarted = true
+                AetherCoreManager.start(service, candidate.core, keysDir = candidate.keys) {
+                    if (accepted.get()) onAetherExit(guid, generation)
+                }
+                true
+            }
+            if (!started) return
+            val validationBudget = minOf(remainingMs(), validationCapMs)
+            trace.log("switch_start route=$route validation_budget_ms=$validationBudget")
+            suspend fun verifyRoute(): Boolean {
+                val listening = AetherCoreManager.awaitListening(10_000L)
+                val delayMs = if (listening) AetherDelayTester.cancellableRequestDelay(
+                    candidate.core.port, AppConfig.DELAY_TEST_URL_CLOUDFLARE,
+                    System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(4), firstSuccess = true,
+                ) else null
+                val passed = delayMs != null && delayMs > 0
+                trace.log("switch_validation route=$route listening=$listening traffic_delay_ms=$delayMs passed=$passed")
+                if (!passed || confirmationKb == 0) return passed
+                val downloaded = AetherEndpointSpeedTest.confirmDownload(candidate.core.port, confirmationKb)
+                trace.log("switch_download_validation route=$route requested_kb=$confirmationKb passed=$downloaded")
+                return downloaded
+            }
+            validated = withTimeoutOrNull(validationBudget) { verifyRoute() } == true
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                val generation = claimedGeneration ?: return@withContext
+                if (!ownsRouteSwitch(service, generation)) {
+                    trace.log("switch_end route=$route outcome=interrupted reason=ownership_changed")
+                    return@withContext
+                }
+                if (vpn != null && xrayContent != null && (!vpnReady || !vpn.hasRunningRouteInterface() || !isRunning())) {
+                    validated = false
+                    vpnReady = restartVpnTransport(vpn, guid, xrayContent, generation)
+                    if (!ownsRouteSwitch(service, generation)) return@withContext
+                }
+                routeSwitchGeneration = null
+                isReloading = false
+                if (!candidateStarted && vpn == null) {
+                    trace.log("switch_end route=$route outcome=skipped reason=deadline_or_context_changed")
+                    return@withContext
+                }
+                if (!vpnReady) {
+                    trace.log("switch_end route=$route outcome=failed reason=vpn_reconnect_failed")
+                    LogUtil.w(AppConfig.TAG, "Aether: CoreVpnService could not restore VPN after scheduled reconnect, guid=$guid")
+                    MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, service.getString(R.string.toast_services_failure))
+                    vpn?.stopService()
+                    return@withContext
+                }
+                if (!isRunning()) {
+                    trace.log("switch_end route=$route outcome=interrupted reason=session_changed")
+                    return@withContext
+                }
+                val expired = remainingMs() <= 0L
+                if (!expired && validated && canSwitch() && AetherCoreManager.isRunning) {
+                    currentAether = candidate.core
+                    currentAetherKeys = candidate.keys
+                    accepted.set(true)
+                    val elapsed = AetherCoreManager.routeSnapshot()?.let { SystemClock.elapsedRealtime() - it.startedAt }
+                    if (elapsed != null) aetherScope.launch {
+                        val identity = AetherNetworkMemory.cached(service, network)
+                        if (!ownsRoute(service, generation, network)) return@launch
+                        if (identity != null) AetherRouteHistory.forNetwork(
+                            identity.asn, candidate.core.protocol, AetherCoreManager.masqueTransportOf(candidate.core.arguments),
+                        )?.recordSuccess(candidate.result, elapsed.coerceAtLeast(1L))
+                        withContext(Dispatchers.Main.immediate) {
+                            if (ownsRoute(service, generation, network)) {
+                                publishRouteDiagnostics(service, AetherRouteDiagnostics(
+                                    source = if (candidate.fromHistory) AetherRouteDiagnostics.Source.STORED else AetherRouteDiagnostics.Source.NORMAL,
+                                    outcome = Outcome.PASSED, verifiedMillis = elapsed,
+                                ).withNetwork(identity))
+                            }
+                        }
+                    }
+                    if (!AetherCoreManager.isRunning) onAetherExit(guid, generation)
+                    trace.log("switch_end route=$route outcome=switched")
+                    LogUtil.i(AppConfig.TAG, "Aether: scheduled route switched, guid=$guid")
+                    if (reconnectVpn && AetherCoreManager.isRunning && ownsRoute(service, generation, network)) {
+                        measureV2rayDelay(java.util.UUID.randomUUID().toString(), afterScheduledSwitch = true)
+                    }
+                } else {
+                    val reason = when {
+                        expired -> "request_deadline"
+                        !validated -> "validation_failed"
+                        else -> "context_changed_or_core_stopped"
+                    }
+                    LogUtil.w(AppConfig.TAG, "Aether: scheduled route validation failed, restoring previous route, guid=$guid")
+                    AetherCoreManager.start(service, previous, keysDir = previousKeys) { onAetherExit(guid, generation) }
+                    trace.log("switch_end route=$route outcome=restore_started reason=$reason")
+                }
+                startSmartHealthWatch(service, guid)
+            }
+        }
+    }
+
+    private fun ownsRouteSwitch(service: Service, generation: Long): Boolean = ReloadOutcome.ownsRouteSwitch(
+        generation, routeSwitchGeneration, aetherGeneration.get(), getService() === service && networkMonitor != null,
+    )
+
+    private suspend fun restartVpnTransport(
+        vpn: CoreVpnService, guid: String, content: String, generation: Long,
+    ): Boolean = try {
+        withContext<Unit>(Dispatchers.IO) {
+            synchronized(coreController) {
+                if (aetherGeneration.get() != generation) return@withContext
+                if (isRunning()) coreController.stopLoop()
+            }
+        }
+        val claimed = withContext(Dispatchers.Main.immediate) {
+            if (!ownsRouteSwitch(vpn, generation)) return@withContext false
+            connectionTestScope.coroutineContext.cancelChildren()
+            AetherCoreManager.stop()
+            currentVpnInterface = null
+            true
+        }
+        val vpnInterface = if (claimed) vpn.reconnectRouteInterface { aetherGeneration.get() == generation } else null
+        val xrayReady = vpnInterface != null && withContext(Dispatchers.IO) {
+            synchronized(coreController) {
+                if (aetherGeneration.get() != generation) return@withContext false
+                val tunFd = if (SettingsManager.isUsingHevTun()) 0 else vpnInterface.fd
+                coreController.startLoop(content, tunFd)
+                isRunning()
+            }
+        }
+        xrayReady && withContext(Dispatchers.Main.immediate) {
+            if (!ownsRouteSwitch(vpn, generation)) false else {
+                currentVpnInterface = vpnInterface
+                LogUtil.i(AppConfig.TAG, "Aether: scheduled VPN interface replaced and Xray restarted, guid=$guid")
+                true
+            }
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        LogUtil.w(AppConfig.TAG, "Aether: CoreVpnService scheduled VPN reconnect failed, guid=$guid", HttpUtil.privateDownloadError(error))
+        false
     }
 
     /**
@@ -476,37 +1114,53 @@ object CoreServiceManager {
     private fun onAetherExit(guid: String, generation: Long, reloadWaits: Int = 0) {
         val control = serviceControl?.get() ?: return
         val service = control.getService()
-        ContextCompat.getMainExecutor(service).execute {
-            if (networkMonitor == null || generation != aetherGeneration.get() || aetherExitHandled || AetherCoreManager.isRunning || !isRunning() || serviceControl?.get() !== control) return@execute
-            if (SmartRecoveryBudget.waitsForReload(currentAether?.smartSelection == true, isReloading, reloadWaits)) {
-                // A fast native exit can precede reload's finally block. Wait at most five seconds,
-                // in the same cancellable owner as the health check, before retrying or failing.
-                aetherHealthJob?.cancel()
-                aetherHealthJob = aetherScope.launch {
-                    kotlinx.coroutines.delay(SmartRecoveryBudget.RELOAD_WAIT_MS)
-                    onAetherExit(guid, generation, reloadWaits + 1)
-                }
-                return@execute
+        aetherScope.launch {
+            val updatedGuid = currentConfig?.let { subscriptionReplacement(guid, it) }
+                ?.takeIf { it.second.aetherSetupPending != true }?.first
+            withContext(Dispatchers.Main.immediate) {
+                handleAetherExit(control, service, guid, generation, reloadWaits, updatedGuid)
             }
-            if (currentAether?.smartSelection == true && !isReloading) {
-                val owner = networkMonitor
-                if (owner != null && (!owner.hasUpstream || smartRecoveryBudget.claimAttempt())) {
-                    aetherExitHandled = true
-                    cancelAetherWarmUp()
-                    val connecting = service.getString(R.string.aether_core_connecting)
-                    MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_CONNECTING, connecting)
-                    NotificationManager.setStatusLine(connecting)
-                    if (owner.requestRecovery()) return@execute
-                }
-            }
-            aetherExitHandled = true
-            LogUtil.e(
-                AppConfig.TAG,
-                "StartCore-Manager: Aether core exited while running, stopping ${service.javaClass.simpleName}, guid=$guid"
-            )
-            MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, AetherCoreManager.stoppedMessage(service))
-            control.stopService()
         }
+    }
+
+    private fun handleAetherExit(
+        control: ServiceControl,
+        service: Service,
+        guid: String,
+        generation: Long,
+        reloadWaits: Int,
+        updatedGuid: String?,
+    ) {
+        if (networkMonitor == null || generation != aetherGeneration.get() || aetherExitHandled || AetherCoreManager.isRunning || !isRunning() || serviceControl?.get() !== control) return
+        if (SmartRecoveryBudget.waitsForReload(currentAether?.smartSelection == true, isReloading, reloadWaits)) {
+            // A fast native exit can precede reload's finally block. Wait at most five seconds,
+            // in the same cancellable owner as the health check, before retrying or failing.
+            aetherHealthJob?.cancel()
+            aetherHealthJob = aetherScope.launch {
+                kotlinx.coroutines.delay(SmartRecoveryBudget.RELOAD_WAIT_MS)
+                onAetherExit(guid, generation, reloadWaits + 1)
+            }
+            return
+        }
+        if ((currentAether?.smartSelection == true || updatedGuid != null) && !isReloading) {
+            val owner = networkMonitor
+            if (owner != null && (!owner.hasUpstream || smartRecoveryBudget.claimAttempt())) {
+                aetherExitHandled = true
+                cancelAetherWarmUp()
+                val connecting = service.getString(R.string.aether_core_connecting)
+                MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_CONNECTING, connecting)
+                NotificationManager.setStatusLine(connecting)
+                if (owner.requestRecovery()) return
+            }
+        }
+        aetherExitHandled = true
+        routeDiagnostics?.let { publishRouteDiagnostics(service, it.copy(outcome = Outcome.FAILED, verifiedMillis = null)) }
+        LogUtil.e(
+            AppConfig.TAG,
+            "StartCore-Manager: Aether core exited while running, stopping ${service.javaClass.simpleName}, guid=$guid"
+        )
+        MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, AetherCoreManager.stoppedMessage(service))
+        control.stopService()
     }
 
     /**
@@ -518,21 +1172,30 @@ object CoreServiceManager {
         connectionTestScope.coroutineContext.cancelChildren()
         val service = getService() ?: return false
         // Invalidate readiness already queued on the main executor before tearing anything down.
-        aetherGeneration.incrementAndGet()
+        val stoppedGeneration = aetherGeneration.incrementAndGet()
+        val switchingRoute = routeSwitchGeneration != null
+        if (routeSwitchGeneration != null) {
+            routeSwitchGeneration = null
+            isReloading = false
+        }
 
         networkMonitor?.unregister()
         networkMonitor = null
         currentVpnInterface = null
+        currentCoreContent = null
         // First, so that nothing further down posts the notification again: the proxy-only and the
         // root service tear down in onDestroy, out of the foreground already, where a post outlives them.
         NotificationManager.cancelNotification()
         cancelAetherWarmUp()
+        routeDiagnostics = null
         AetherCoreManager.stop()
 
-        if (isRunning()) {
-            CoroutineScope(Dispatchers.IO).launch {
+        if (isRunning() || switchingRoute) {
+            aetherScope.launch {
                 try {
-                    coreController.stopLoop()
+                    synchronized(coreController) {
+                        if (aetherGeneration.get() == stoppedGeneration && isRunning()) coreController.stopLoop()
+                    }
                 } catch (e: Exception) {
                     LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to stop V2Ray loop", e)
                 }
@@ -612,7 +1275,7 @@ object CoreServiceManager {
             connectionTestScope.coroutineContext.cancelChildren()
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload start...")
 
-            coreController.stopLoop()
+            synchronized(coreController) { coreController.stopLoop() }
             if (launchCore(service, tunFd, isReload = true, goesOn = { ReloadOutcome.goesOn(askedBy = askedBy, current = networkMonitor) })) {
                 LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload finished")
             } else {
@@ -687,7 +1350,7 @@ object CoreServiceManager {
             cancelAetherWarmUp()
             AetherCoreManager.stop()
             try {
-                coreController.stopLoop()
+                synchronized(coreController) { coreController.stopLoop() }
             } catch (e: Exception) {
                 LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to stop the core a stopped reload started", e)
             }
@@ -733,20 +1396,23 @@ object CoreServiceManager {
 
     /**
      * Measures the connection delay for the current V2Ray configuration.
-     * Tests with primary URL first, then falls back to alternative URL if needed.
-     * Also fetches remote IP information if the delay test was successful.
+     * Tests the primary URL first, with a fallback, while resolving the exit IP independently.
      */
-    private fun measureV2rayDelay(requestId: String) {
+    private fun measureV2rayDelay(requestId: String, afterScheduledSwitch: Boolean = false) {
         val service = getService() ?: return
         if (!isRunning() || isReloading) {
             MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_CANCEL, "", requestId)
             return
         }
 
-        connectionTestScope.coroutineContext.cancelChildren()
+        if (afterScheduledSwitch) {
+            if (isAetherWarmingUp() || connectionTestScope.coroutineContext[Job]?.children?.any { it.isActive } == true) return
+            MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_STARTED, "", requestId)
+        } else {
+            connectionTestScope.coroutineContext.cancelChildren()
+        }
         connectionTestScope.launch {
-            // The same budget every other profile's probe gets; a tunnel still scanning past it is reported, not waited for.
-            if (currentAether != null && !AetherCoreManager.awaitListening(AetherDelayTester.TEST_BUDGET_MS)) {
+            if (currentAether != null && isAetherWarmingUp()) {
                 val reason = if (AetherCoreManager.isRunning) R.string.aether_core_connecting else R.string.aether_core_stopped
                 val stalled = ConnectionTestResult(delayMillis = -1L, errorMessage = service.getString(reason))
                 withContext(Dispatchers.Main.immediate) {
@@ -755,57 +1421,68 @@ object CoreServiceManager {
                 return@launch
             }
 
-            var time = -1L
-            var errorStr = ""
-
-            try {
-                time = coreController.measureDelay(SettingsManager.getDelayTestUrl())
-            } catch (e: Exception) {
-                LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to measure delay", e)
-                errorStr = e.message?.substringAfter("\":").orEmpty()
-            }
-            if (time == -1L) {
-                ensureActive()
-                try {
-                    time = coreController.measureDelay(SettingsManager.getDelayTestUrl(true))
-                } catch (e: Exception) {
-                    LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to measure delay", e)
-                    errorStr = e.message?.substringAfter("\":").orEmpty()
-                }
-            }
-
-            ensureActive()
-            val initialResult = ConnectionTestResult(
-                delayMillis = time,
-                errorMessage = errorStr,
-                country = null,
-                ipAddress = null,
-            )
-            // v2meda: a core that stopped meanwhile gets no IP lookup either; return@withContext alone went on to it.
-            val delivered = withContext(Dispatchers.Main.immediate) {
-                if (isRunning()) {
-                    MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_RESULT, initialResult, requestId)
-                    true
-                } else {
-                    MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_CANCEL, "", requestId)
-                    false
-                }
-            }
-            if (!delivered) return@launch
-
-            if (time >= 0) {
-                val endpoint = SpeedtestManager.getRemoteIPInfo()
-                if (endpoint != null && (endpoint.country != null || endpoint.ipAddress != null)) {
-                    ensureActive()
-                    val fullResult = ConnectionTestResult(
-                        delayMillis = time,
-                        errorMessage = errorStr,
-                        country = endpoint.country,
-                        ipAddress = endpoint.ipAddress,
+            val startedAt = android.os.SystemClock.elapsedRealtime()
+            val generation = aetherGeneration.get()
+            val testedProfile = currentConfig
+            val isAether = testedProfile?.configType == EConfigType.AETHER
+            val route = AetherCoreManager.routeSnapshot().takeIf { isAether }
+            val network = routeLearningNetwork
+            val core = currentAether
+            val probeTimeout = if (core != null) AETHER_CONNECTION_TEST_TIMEOUT_MS else QUICK_CONNECTION_TEST_TIMEOUT_MS
+            var measuredDelay = -1L
+            measureConnectionResults(
+                measureDelay = {
+                    if (afterScheduledSwitch) {
+                        withTimeoutOrNull(QUICK_CONNECTION_TEST_TIMEOUT_MS.toLong()) { measureCurrentDelay() }
+                            ?: ConnectionTestResult(delayMillis = -1L)
+                    } else measureCurrentDelay(timeoutMs = probeTimeout)
+                },
+                measureEndpoint = {
+                    if (afterScheduledSwitch) null else SpeedtestManager.getRemoteIPInfo(
+                        timeoutMs = minOf(probeTimeout, EXIT_IP_TEST_TIMEOUT_MS),
                     )
-                    withContext(Dispatchers.Main.immediate) {
-                        if (isRunning()) {
-                            MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_RESULT, fullResult, requestId)
+                },
+                countryForIp = { ip ->
+                    OfflineIpCountry.find(service, ip).also { country ->
+                        if (BuildConfig.DEBUG) {
+                            LogUtil.i(AppConfig.TAG, "Connection test: offline country=${country ?: "unavailable"}")
+                        }
+                    }
+                },
+            ) { result ->
+                withContext(Dispatchers.Main.immediate) {
+                    if (isRunning() && !isReloading && getService() === service &&
+                        aetherGeneration.get() == generation && currentConfig === testedProfile && currentAether === core
+                    ) {
+                        val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
+                        LogUtil.i(AppConfig.TAG, "Connection test: result after $elapsed ms, delayReady=${!result.delayPending}, ipReady=${result.ipAddress != null}")
+                        if (afterScheduledSwitch) {
+                            LogUtil.i(AppConfig.TAG, "Scheduled route: post-switch probe passed=${result.delayMillis >= 0}, elapsed=${elapsed}ms")
+                        }
+                        MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_RESULT, result.copy(isAether = isAether), requestId)
+                        if (!result.delayPending && result.delayMillis >= 0) measuredDelay = result.delayMillis
+                    } else {
+                        MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_CANCEL, "", requestId)
+                    }
+                }
+            }
+            if (measuredDelay >= 0 && route != null && core != null &&
+                ownsRoute(service, generation, network) && AetherCoreManager.routeSnapshot() == route
+            ) {
+                val delay = measuredDelay.coerceAtLeast(1L)
+                if (BuildConfig.DEBUG) withContext(Dispatchers.Main.immediate) {
+                    if (ownsRoute(service, generation, network)) {
+                        publishRouteDiagnostics(service, (routeDiagnostics ?: AetherRouteDiagnostics()).copy(
+                            source = route.source, outcome = Outcome.PASSED, verifiedMillis = delay,
+                        ))
+                    }
+                }
+                val candidate = route.candidate
+                if (candidate != null && network != null) {
+                    AetherNetworkMemory.cached(service, network)?.let { identity ->
+                        if (ownsRoute(service, generation, network)) {
+                            val transport = AetherCoreManager.masqueTransportOf(core.arguments)
+                            AetherRouteHistory.forNetwork(identity.asn, core.protocol, transport)?.recordSuccess(candidate, delay)
                         }
                     }
                 }
@@ -815,6 +1492,53 @@ object CoreServiceManager {
                 MessageHelper.sendMsg2UI(service, AppConfig.MSG_MEASURE_DELAY_CANCEL, "", requestId)
             }
         }
+    }
+
+    private suspend fun measureCurrentDelay(
+        quick: Boolean = true,
+        timeoutMs: Int = QUICK_CONNECTION_TEST_TIMEOUT_MS,
+    ): ConnectionTestResult {
+        val proxyPort = if (quick &&
+            currentConfig?.configType != EConfigType.CUSTOM && SettingsManager.isLocalProxyKept()
+        ) {
+            SettingsManager.getHttpPort().takeIf { it in 1..65535 }
+        } else null
+        val primary = SettingsManager.getDelayTestUrl()
+        val fallback = SettingsManager.getDelayTestUrl(true)
+        if (proxyPort != null) {
+            val username = SettingsManager.getSocksUsername()
+            val password = SettingsManager.getSocksPassword()
+            val urls = listOf(primary, fallback, AppConfig.DELAY_TEST_URL_CLOUDFLARE).distinct()
+            val delay = firstSuccessfulConnectionDelay(urls) { url ->
+                try {
+                    HttpUtil.measureLocalProxyDelay(
+                        UrlContentRequest(
+                            url = url, timeout = timeoutMs, httpPort = proxyPort,
+                            proxyUsername = username, proxyPassword = password,
+                        ),
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    LogUtil.w(AppConfig.TAG, "Connection test: local proxy probe failed", HttpUtil.privateDownloadError(error))
+                    -1L
+                }
+            }
+            return ConnectionTestResult(delayMillis = delay)
+        }
+
+        for (url in listOf(primary, fallback).distinct()) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            try {
+                val delay = coreController.measureDelay(url)
+                if (delay >= 0) return ConnectionTestResult(delayMillis = delay)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                LogUtil.w(AppConfig.TAG, "Connection test: core probe failed", HttpUtil.privateDownloadError(error))
+            }
+        }
+        return ConnectionTestResult(delayMillis = -1L)
     }
 
     /**
@@ -917,14 +1641,19 @@ object CoreServiceManager {
                     // cannot report its own death, so silence is the only sign of it.
                     if (isOrderedBroadcast) resultCode = Activity.RESULT_OK
                     if (isServiceRunning()) {
-                        MessageHelper.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_RUNNING, "")
-                        if (isAetherWarmingUp()) {
-                            val service = serviceControl.getService()
+                        val service = serviceControl.getService()
+                        val warmingUp = isAetherWarmingUp()
+                        val profile = if (warmingUp) null else connectedProfile(service)
+                        MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_RUNNING, profile ?: "")
+                        if (warmingUp) {
                             MessageHelper.sendMsg2UI(
                                 service,
                                 AppConfig.MSG_STATE_CONNECTING,
                                 service.getString(R.string.aether_core_connecting)
                             )
+                        }
+                        routeDiagnostics?.let {
+                            MessageHelper.sendMsg2UI(service, AppConfig.MSG_AETHER_ROUTE_DIAGNOSTICS, it)
                         }
                     } else {
                         MessageHelper.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_NOT_RUNNING, "")
@@ -942,6 +1671,7 @@ object CoreServiceManager {
                 AppConfig.MSG_STATE_STOP -> {
                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Stop service")
                     serviceControl.stopService()
+                    if (isOrderedBroadcast) resultCode = Activity.RESULT_OK
                 }
 
                 AppConfig.MSG_STATE_RESTART -> {
@@ -959,6 +1689,38 @@ object CoreServiceManager {
                         } finally {
                             pendingResult.finish()
                         }
+                    }
+                }
+
+                AppConfig.MSG_AETHER_ACTIVE_ENDPOINT -> {
+                    val guid = intent.getStringExtra("content")
+                    val core = currentAether
+                    if (isOrderedBroadcast && guid != null && guid == currentProfileGuid &&
+                        core != null && isRunning() && !isReloading && !isAetherWarmingUp()
+                    ) {
+                        val route = AetherCoreManager.routeSnapshot()?.candidate
+                            ?: AetherRouteHistory.candidateOf(AetherCoreManager.activeRoute(core).arguments)
+                        if (route != null) {
+                            resultData = AetherScanner.encode(route)
+                            resultCode = Activity.RESULT_OK
+                        }
+                    }
+                }
+
+                AppConfig.MSG_AETHER_REFRESH_NOW, AppConfig.MSG_AETHER_CARD_REFRESH -> {
+                    val card = intent.getIntExtra("key", 0) == AppConfig.MSG_AETHER_CARD_REFRESH
+                    val cardGuid = if (card) intent.getStringExtra("content") else null
+                    if (aetherRefreshJob?.isActive == true && isRunning() && !isReloading &&
+                        (!card || cardGuid != null && cardGuid == currentProfileGuid) &&
+                        immediateRouteRefresh.compareAndSet(
+                            null, ImmediateRouteRefresh(
+                                SystemClock.elapsedRealtime() + AetherSpeedSettings.superTurbo.cycleTimeoutMs, cardGuid,
+                            ),
+                        )
+                    ) {
+                        NotificationManager.setRouteRefreshBusy(true)
+                    } else if (card) {
+                        MessageHelper.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_AETHER_CARD_REFRESH_RESULT, false)
                     }
                 }
 

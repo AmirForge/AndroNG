@@ -20,6 +20,12 @@ internal class AetherEndpointRace(
     private val onFailure: (Exception) -> Unit,
     private val onWinner: (Int) -> Unit,
     private val onExit: () -> Unit,
+    private val validate: (List<String>, Int) -> Boolean = { _, _ -> true },
+    private val preferFirst: Boolean = false,
+    private val timeoutMs: Long? = null,
+    private val rejectOutput: (String) -> Boolean = { false },
+    private val onCandidateOutput: (Int, String) -> Unit = { _, _ -> },
+    private val onCandidateRejected: (Int) -> Unit = {},
 ) : Closeable {
     private data class Candidate(val index: Int, val port: Int, val process: Process)
 
@@ -31,6 +37,7 @@ internal class AetherEndpointRace(
     private val ports = mutableSetOf<Int>()
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val selected = CountDownLatch(1)
+    private val firstStarted = CountDownLatch(if (preferFirst) 1 else 0)
     private val remaining = AtomicInteger(commands.size)
     private var listener: ServerSocket? = null
     @Volatile private var closed = false
@@ -57,6 +64,7 @@ internal class AetherEndpointRace(
     private fun compete(index: Int, arguments: List<String>) {
         var candidate: Candidate? = null
         try {
+            if (index != 0) firstStarted.await()
             candidate = synchronized(lock) {
                 if (closed || winner != null) return
                 var port: Int
@@ -65,15 +73,25 @@ internal class AetherEndpointRace(
                 } while (!ports.add(port) || port == listenPort)
                 Candidate(index, port, startProcess(arguments, port)).also { processes += it }
             }
+            if (index == 0) firstStarted.countDown()
             val running = candidate
             executor.execute {
                 try {
-                    running.process.inputStream.bufferedReader().useLines { lines -> lines.forEach(onOutput) }
+                    running.process.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { line ->
+                            onOutput(line)
+                            onCandidateOutput(index, line)
+                            if (rejectOutput(line)) synchronized(lock) {
+                                if (winner == null) running.process.destroyForcibly()
+                            }
+                        }
+                    }
                 } catch (_: IOException) {
                     // Stopping a competitor closes its output pipe.
                 }
             }
-            if (awaitSocks(running)) choose(running)
+            if (awaitSocks(running) && validate(arguments, running.port)) choose(running)
+            else if (!closed && winner == null) onCandidateRejected(index)
             if (winner === running && !closed) {
                 running.process.waitFor()
                 fail()
@@ -83,13 +101,17 @@ internal class AetherEndpointRace(
         } catch (e: Exception) {
             if (!closed && winner == null) onFailure(e)
         } finally {
+            if (index == 0) firstStarted.countDown()
             if (candidate != null && winner !== candidate) candidate.process.destroyForcibly()
             if (remaining.decrementAndGet() == 0 && winner == null) fail()
         }
     }
 
     private fun awaitSocks(candidate: Candidate): Boolean {
-        while (!closed && winner == null && candidate.process.isAlive) {
+        val deadline = timeoutMs?.let { System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(it) }
+        fun canContinue() = !closed && winner == null && candidate.process.isAlive &&
+            (deadline == null || System.nanoTime() < deadline)
+        while (canContinue()) {
             try {
                 Socket().use { socket ->
                     sockets += socket
@@ -100,7 +122,7 @@ internal class AetherEndpointRace(
                         socket.getOutputStream().write(byteArrayOf(5, 1, 0))
                         val input = socket.getInputStream()
                         var version = -1
-                        while (!closed && winner == null && candidate.process.isAlive) {
+                        while (canContinue()) {
                             try {
                                 if (version < 0) version = input.read()
                                 if (version != 5) return@use

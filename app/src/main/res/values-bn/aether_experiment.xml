@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_lab_experiment_hint">ফাঁকা ঘরে পূর্বনির্ধারিত মান ব্যবহৃত হবে। আকারের জন্য {bytes} ব্যবহার করুন। পিং সীমা ০ হলে সীমা বন্ধ।</string>
+    <string name="aether_lab_test_source">গতি পরীক্ষার উৎস</string>
+    <string name="aether_lab_test_default">অ্যাপের ডিফল্ট</string>
+    <string name="aether_lab_source_https">Worker HTTPS</string>
+    <string name="aether_lab_source_http">Worker HTTP</string>
+    <string name="aether_lab_source_cloudflare">Cloudflare</string>
+    <string name="aether_lab_download_url">নিজস্ব ডাউনলোড URL</string>
+    <string name="aether_lab_upload_url">নিজস্ব আপলোড URL</string>
+    <string name="aether_lab_ping_url">নিজস্ব পিং URL</string>
+    <string name="aether_lab_test_mask">পরীক্ষার Final Mask JSON (ফাঁকা হলে বন্ধ)</string>
+    <string name="aether_lab_test_queue">এন্ডপয়েন্ট পরীক্ষার সারি</string>
+    <string name="aether_lab_queue_serial">ধারাবাহিক</string>
+    <string name="aether_lab_queue_history">পরিচিত পথ আগে</string>
+    <string name="aether_lab_queue_prefetch">পরিচিত পথ ও আগাম স্ক্যান</string>
+    <string name="aether_lab_test_invalid">পরীক্ষামূলক সেটিংটি অবৈধ।</string>
+    <string name="aether_lab_history_count">সর্বোচ্চ পরিচিত পথ (০–৫)</string>
+    <string name="aether_lab_refill_count">অতিরিক্ত স্ক্যানের ব্যাচ (১–১০)</string>
+    <string name="aether_lab_reset">পরীক্ষামূলক সেটিং রিসেট করুন</string>
+</resources>

@@ -141,7 +141,7 @@ internal class LocalProxyBatchTester(private val context: Context) {
             SettingsManager.getDelayTestUrl(),
             SettingsManager.getDelayTestUrl(true),
             "https://www.gstatic.com/generate_204",
-            "https://cp.cloudflare.com/generate_204",
+            AppConfig.DELAY_TEST_URL_CLOUDFLARE,
         ).distinct()
         val results = kotlinx.coroutines.channels.Channel<Long>(urls.size)
         val probes = urls.mapIndexed { index, url ->

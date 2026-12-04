@@ -38,6 +38,7 @@ object AppConfig {
     const val PREF_ROUTING_DOMAIN_STRATEGY = "pref_routing_domain_strategy"
     const val PREF_ROUTING_RULESET = "pref_routing_ruleset"
     const val PREF_MUX_ENABLED = "pref_mux_enabled"
+    const val PREF_AETHER_FAST_CONNECT = "pref_aether_fast_connect"
     const val PREF_MUX_CONCURRENCY = "pref_mux_concurrency"
     const val PREF_MUX_XUDP_CONCURRENCY = "pref_mux_xudp_concurrency"
     const val PREF_MUX_XUDP_QUIC = "pref_mux_xudp_quic"
@@ -158,6 +159,7 @@ object AppConfig {
 
     const val DELAY_TEST_URL = "http://www.gstatic.com/generate_204"
     const val DELAY_TEST_URL2 = "https://www.google.com/generate_204"
+    const val DELAY_TEST_URL_CLOUDFLARE = "https://cp.cloudflare.com/generate_204"
     const val OBSERVATORY_LEAST_PING_INTERVAL = "3m"
     const val OBSERVATORY_LEAST_LOAD_INTERVAL = "5m"
     const val OBSERVATORY_LEAST_LOAD_METHOD = "HEAD"
@@ -193,6 +195,7 @@ object AppConfig {
     const val PORT_LOCAL_DNS = "10853"
     const val PORT_SOCKS = "10808"
     const val PORT_AETHER_SOCKS = "10819"
+    const val AETHER_DEFAULT_FINAL_MASK = """{"tcp":[{"type":"merge","settings":{"times":10,"delayMs":30,"maxBytes":16384}}]}"""
 
     /** v2meda: where the Aether core asks for the ECH key, and the domain whose key it takes, unless a profile names others. */
     const val AETHER_ECH_DNS = "udp://1.1.1.1"
@@ -220,7 +223,9 @@ object AppConfig {
     const val DEFAULT_OUTBOUND_DOMAIN_RESOLVE_METHOD = "0"
     const val DEFAULT_VPN_BYPASS_LAN = "1"
     const val DEFAULT_HEV_TUNNEL_LOGLEVEL = "warn"
-    const val DEFAULT_MUX_XUDP_CONCURRENCY = "8"
+    const val DEFAULT_MUX_ENABLED = true
+    const val DEFAULT_AETHER_FAST_CONNECT = true
+    const val DEFAULT_MUX_XUDP_CONCURRENCY = "4"
 
     /** Message constants for communication. */
     const val MSG_REGISTER_CLIENT = 1
@@ -233,12 +238,18 @@ object AppConfig {
 
     /** The service is up but the selected profile cannot carry traffic yet; content is the localized reason. */
     const val MSG_STATE_CONNECTING = 33
+    const val MSG_AETHER_ROUTE_DIAGNOSTICS = 34
+    const val MSG_AETHER_REFRESH_NOW = 35
+    const val MSG_AETHER_ACTIVE_ENDPOINT = 36
+    const val MSG_AETHER_CARD_REFRESH = 37
+    const val MSG_AETHER_CARD_REFRESH_RESULT = 38
     const val MSG_STATE_STOP = 4
     const val MSG_STATE_STOP_SUCCESS = 41
     const val MSG_STATE_RESTART = 5
     const val MSG_MEASURE_DELAY = 6
     const val MSG_MEASURE_DELAY_RESULT = 61
     const val MSG_MEASURE_DELAY_CANCEL = 62
+    const val MSG_MEASURE_DELAY_STARTED = 63
     const val MSG_MEASURE_CONFIG_START = 7
     const val MSG_MEASURE_CONFIG_CANCEL = 71
     const val MSG_MEASURE_CONFIG_SUCCESS = 72

@@ -4,11 +4,15 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.LOOPBACK
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.dto.UrlContentRequest
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Credentials
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Headers
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.net.IDN
@@ -20,8 +24,78 @@ import java.net.Proxy
 import java.net.URI
 import java.net.URL
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 object HttpUtil {
+    private const val CONNECTION_TEST_ADDRESS_MAX_BYTES = 8_192L
+
+    /** Measures the first usable response through the active local proxy. */
+    internal suspend fun measureLocalProxyDelay(request: UrlContentRequest): Long {
+        val url = request.url?.toHttpUrlOrNull() ?: return -1L
+        require(request.httpPort in 1..65535)
+        val client = connectionTestClient(request, followRedirects = true)
+        val call = client.newCall(Request.Builder().url(url).get().build())
+        val started = System.nanoTime()
+        return call.awaitConnectionTestResponse(-1L) { response ->
+            val isConnectivityProbe = url.encodedPath.endsWith("/generate_204")
+            if (response.code == 204 || (!isConnectivityProbe && response.code == 200)) {
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started).coerceAtLeast(1L)
+            } else {
+                -1L
+            }
+        }
+    }
+
+    internal data class ConnectionTestAddressResponse(val content: String, val delayMillis: Long)
+
+    internal suspend fun getConnectionTestAddress(
+        request: UrlContentRequest,
+        followRedirects: Boolean = true,
+    ): ConnectionTestAddressResponse? {
+        val url = request.url?.toHttpUrlOrNull() ?: return null
+        require(request.httpPort in 1..65535)
+        val client = connectionTestClient(request, followRedirects)
+        val call = client.newCall(Request.Builder().url(url).get().build())
+        val started = System.nanoTime()
+        return call.awaitConnectionTestResponse<ConnectionTestAddressResponse?>(null) { response ->
+            val delayMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started).coerceAtLeast(1L)
+            val source = response.body?.source()
+            if (response.isSuccessful && source != null && !source.request(CONNECTION_TEST_ADDRESS_MAX_BYTES + 1)) {
+                ConnectionTestAddressResponse(source.readUtf8(), delayMillis)
+            } else {
+                null
+            }
+        }
+    }
+
+    private fun connectionTestClient(
+        request: UrlContentRequest,
+        followRedirects: Boolean,
+    ): OkHttpClient = buildOkHttpClient(
+        request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword,
+        followRedirects = followRedirects, callTimeoutMs = request.timeout,
+    )
+
+    private suspend fun <T> Call.awaitConnectionTestResponse(fallback: T, read: (Response) -> T): T {
+        val requestCall = this
+        return suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { requestCall.cancel() }
+            requestCall.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resume(fallback)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val result = try {
+                        response.use(read)
+                    } catch (_: IOException) {
+                        fallback
+                    }
+                    continuation.resume(result)
+                }
+            })
+        }
+    }
 
     /**
      * Converts the domain part of a URL string to its IDN (Punycode, ASCII Compatible Encoding) format.
@@ -111,15 +185,15 @@ object HttpUtil {
      * @param httpPort The HTTP port to use.
      * @return The content of the URL as a string.
      */
-    fun getUrlContent(request: UrlContentRequest): String? {
+    fun getUrlContent(request: UrlContentRequest, callTimeoutMs: Int = 0): String? {
         val url = request.url ?: return null
-        val client = buildOkHttpClient(request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword, followRedirects = true)
-        val requestBuilder = Request.Builder()
-            .url(url)
-            .get()
-            .header("Connection", "close")
+        val client = buildOkHttpClient(
+            request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword,
+            followRedirects = true, callTimeoutMs = callTimeoutMs,
+        )
         try {
-            client.newCall(requestBuilder.build()).execute().use { response ->
+            val httpRequest = Request.Builder().url(url).get().header("Connection", "close").build()
+            client.newCall(httpRequest).execute().use { response ->
                 if (!response.isSuccessful) {
                     LogUtil.w(AppConfig.TAG, "Failed to get URL content, code=${response.code}")
                     return null
@@ -145,7 +219,8 @@ object HttpUtil {
     @Throws(IOException::class)
     fun getUrlContentWithUserAgent(
         request: UrlContentRequest,
-        onResponseHeaders: ((Headers) -> Unit)? = null
+        onResponseHeaders: ((Headers) -> Unit)? = null,
+        directNetwork: android.net.Network? = null,
     ): String {
         var currentUrl = request.url
         var redirects = 0
@@ -154,7 +229,8 @@ object HttpUtil {
 
         while (redirects++ < maxRedirects) {
             if (currentUrl == null) continue
-            val client = buildOkHttpClient(request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword, followRedirects = false)
+            val baseClient = buildOkHttpClient(request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword, followRedirects = false)
+            val client = directNetwork?.let { onDirectNetwork(baseClient, it) } ?: baseClient
             val finalUserAgent = if (request.userAgent.isNullOrBlank()) {
                 "v2rayNG/${BuildConfig.VERSION_NAME}"
             } else {
@@ -238,16 +314,28 @@ object HttpUtil {
         }
     }
 
+    internal fun onDirectNetwork(base: OkHttpClient, network: android.net.Network): OkHttpClient =
+        base.newBuilder()
+            .proxy(Proxy.NO_PROXY)
+            .socketFactory(network.socketFactory)
+            .dns(object : okhttp3.Dns {
+                override fun lookup(hostname: String) = network.getAllByName(hostname).toList()
+            })
+            .connectionPool(okhttp3.ConnectionPool())
+            .build()
+
     private fun buildOkHttpClient(
         timeout: Int,
         httpPort: Int,
         proxyUsername: String?,
         proxyPassword: String?,
-        followRedirects: Boolean
+        followRedirects: Boolean,
+        callTimeoutMs: Int = 0,
     ): OkHttpClient {
         val builder = OkHttpClient.Builder()
             .connectTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
+            .callTimeout(callTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .followRedirects(followRedirects)
             .followSslRedirects(followRedirects)
 

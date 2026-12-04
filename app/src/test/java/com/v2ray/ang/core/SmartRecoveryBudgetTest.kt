@@ -1,5 +1,6 @@
 package com.v2ray.ang.core
 
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Assertions.*
 import com.v2ray.ang.dto.entities.ProfileItem
@@ -8,6 +9,33 @@ import com.v2ray.ang.fmt.AetherFmt
 import com.v2ray.ang.util.JsonUtil
 
 class SmartRecoveryBudgetTest {
+    @Test fun `a responsive fallback keeps a live tunnel out of recovery`() = runTest {
+        val budget = SmartRecoveryBudget()
+        val attempts = mutableListOf<String>()
+        repeat(3) {
+            val healthy = SmartRecoveryBudget.probeHealthy("primary", "fallback") { url ->
+                attempts.add(url)
+                url == "fallback"
+            }
+            assertTrue(healthy)
+            assertFalse(budget.observe(healthy))
+        }
+        assertEquals(listOf("primary", "fallback", "primary", "fallback", "primary", "fallback"), attempts)
+    }
+
+    @Test fun `a healthy primary skips the fallback and duplicate destinations are not probed twice`() = runTest {
+        assertTrue(SmartRecoveryBudget.probeHealthy("primary", "fallback") { url ->
+            assertEquals("primary", url)
+            true
+        })
+        var probes = 0
+        assertFalse(SmartRecoveryBudget.probeHealthy("same", "same") {
+            probes++
+            false
+        })
+        assertEquals(1, probes)
+    }
+
     @Test fun `smart recovery leaves the initial connection window unchanged`() {
         assertFalse(SmartRecoveryBudget.boundsWarmUp(false, false))
         assertFalse(SmartRecoveryBudget.boundsWarmUp(true, false))

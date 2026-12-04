@@ -81,14 +81,15 @@ object AetherFmt : FmtBase() {
         }?.distinct()?.take(AetherScanner.endpointCount(config))?.toList()
         config.aetherObfuscation = AetherObfuscation.fromString(queryParam["noize"]).type
         config.aetherIpVersion = AetherIpVersion.fromString(queryParam["ip"]).type
-        config.aetherFragment = queryParam["fragment"] == "1"
+        config.aetherFragment = queryParam["fragment"]?.let { it == "1" }
+        config.aetherSubscriptionDefaultsApplied = false
         config.aetherFragmentSize = AetherRange.parse(queryParam["fragment_size"], AetherRange.FRAGMENT_SIZE)?.toString()
         config.aetherFragmentDelay = AetherRange.parse(queryParam["fragment_delay"], AetherRange.FRAGMENT_DELAY)?.toString()
         config.aetherEch = queryParam["ech"] == "1"
         // A value the core would not take is left out; the profile then follows the default.
         config.aetherEchDns = queryParam["ech_dns"]?.trim()?.takeIf { config.aetherEch == true && isEchDns(it) }
         config.aetherEchDomain = queryParam["ech_domain"]?.trim()?.takeIf { config.aetherEch == true && isEchDomain(it) }
-        config.aetherFingerprint = queryParam["fingerprint"]?.let { AetherFingerprint.fromString(it).type }
+        config.aetherFingerprint = queryParam["fingerprint"]?.let { AetherFingerprint.forProfile(it).type }
         config.aetherDns = queryParam["dns"]
         config.aetherExitLoc = queryParam["exit_loc"]
         // A link from before the Aether listen port was one setting for every profile may name a port of its own, which counts no more.
@@ -151,8 +152,8 @@ object AetherFmt : FmtBase() {
             // The default needs no word, and a name the core would not take goes nowhere.
             config.aetherMasqueSni?.trim()?.takeIf { it != AppConfig.AETHER_MASQUE_SNI && isMasqueSni(it) }
                 ?.let { query["sni"] = it }
+            config.aetherFragment?.let { query["fragment"] = if (it) "1" else "0" }
             if (config.aetherFragment == true) {
-                query["fragment"] = "1"
                 AetherRange.parse(config.aetherFragmentSize, AetherRange.FRAGMENT_SIZE)
                     ?.let { query["fragment_size"] = it.toString() }
                 AetherRange.parse(config.aetherFragmentDelay, AetherRange.FRAGMENT_DELAY)
@@ -167,9 +168,8 @@ object AetherFmt : FmtBase() {
                 config.aetherEchDns?.trim()?.takeIf { it.isNotEmpty() && isEchDns(it) }?.let { query["ech_dns"] = it }
                 config.aetherEchDomain?.trim()?.takeIf { it.isNotEmpty() && isEchDomain(it) }?.let { query["ech_domain"] = it }
             }
-            // Chrome's is the default and needs no word.
-            AetherFingerprint.fromString(config.aetherFingerprint).takeUnless { it == AetherFingerprint.CHROME }
-                ?.let { query["fingerprint"] = it.type }
+            // Preserve the effective fingerprint when the link is opened by an older app.
+            query["fingerprint"] = AetherFingerprint.forProfile(config.aetherFingerprint).type
         }
         if (protocol.twoHops) {
             AetherEndpoint.parse(config.aetherWiwOuter)?.let { query["outer"] = it.toString() }

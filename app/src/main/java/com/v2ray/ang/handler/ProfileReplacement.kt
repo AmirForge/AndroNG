@@ -18,6 +18,19 @@ internal object ProfileReplacement {
         if (currentSelection.isNullOrBlank()) return profiles.keys.first()
         if (selectedProfile == null) return null
 
+        val selectedExit = selectedProfile.aetherEmbeddedOutrole
+        if (selectedExit != null) {
+            profiles.entries.firstOrNull { (_, candidate) ->
+                val exit = candidate.aetherEmbeddedOutrole ?: return@firstOrNull false
+                candidate.aetherProtocol == selectedProfile.aetherProtocol &&
+                    candidate.aetherTransport == selectedProfile.aetherTransport &&
+                    exit.configType == selectedExit.configType &&
+                    isSameText(exit.server, selectedExit.server) &&
+                    isSameText(exit.serverPort, selectedExit.serverPort) &&
+                    isSameText(exit.password, selectedExit.password)
+            }?.key?.let { return it }
+        }
+
         if (selectedProfile.remarks.isNotBlank()) {
             profiles.entries.firstOrNull { (_, candidate) ->
                 isSameText(candidate.remarks, selectedProfile.remarks) &&

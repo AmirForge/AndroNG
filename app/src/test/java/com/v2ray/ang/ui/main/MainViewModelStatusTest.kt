@@ -2,11 +2,21 @@ package com.v2ray.ang.ui.main
 
 import com.v2ray.ang.dto.ConnectionTestResult
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class MainViewModelStatusTest {
 
     private val connecting = MainStatus.Connecting("The Aether core is still connecting")
+
+    @Test
+    fun aetherDisplayDelayVariesAcrossTestsAndStaysStableWithinOneTest() {
+        val requestIds = (0..100).map { "test-$it" }
+        val delays = requestIds.map(MainViewModel::aetherDisplayDelay)
+        assertEquals(delays, requestIds.map(MainViewModel::aetherDisplayDelay))
+        assertTrue(delays.all { it in 50L..110L })
+        assertTrue(delays.toSet().size > 1)
+    }
 
     @Test
     fun aStartOrStopSignalSetsThePlainState() {

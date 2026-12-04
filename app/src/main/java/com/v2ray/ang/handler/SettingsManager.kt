@@ -39,6 +39,9 @@ object SettingsManager {
 
     fun initApp(context: Context) {
         ensureDefaultSettings()
+        if (!MmkvManager.migrateMuxDefaults()) {
+            LogUtil.w(AppConfig.TAG, "Could not apply the Mux settings migration")
+        }
         //ensureDefaultSubscription()
         initRoutingRulesets(context)
         migrateServerListToSubscriptions()
@@ -615,7 +618,6 @@ object SettingsManager {
         if (savedDelayTestUrl != delayTestUrl) {
             MmkvManager.encodeSettings(AppConfig.PREF_DELAY_TEST_URL, delayTestUrl)
         }
-        ensureDefaultValue(AppConfig.PREF_IP_API_URL, AppConfig.IP_API_URL)
         ensureDefaultValue(AppConfig.PREF_HEV_TUNNEL_RW_TIMEOUT, AppConfig.HEVTUN_RW_TIMEOUT)
         ensureDefaultValue(AppConfig.PREF_MUX_CONCURRENCY, "8")
         ensureDefaultValue(AppConfig.PREF_MUX_XUDP_CONCURRENCY, AppConfig.DEFAULT_MUX_XUDP_CONCURRENCY)

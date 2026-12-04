@@ -6,8 +6,10 @@ import com.v2ray.ang.core.AetherExit
 import com.v2ray.ang.core.AetherExitNode
 import com.v2ray.ang.core.AetherIdentityManager
 import com.v2ray.ang.core.AetherIdentityStatus
+import com.v2ray.ang.core.AetherRouteRefresh
 import com.v2ray.ang.core.AetherScanResult
 import com.v2ray.ang.core.AetherScanner
+import com.v2ray.ang.core.AetherSpeedSettings
 import com.v2ray.ang.core.CoreOutboundBuilder
 import com.v2ray.ang.core.ExitNodeOutbound
 import com.v2ray.ang.dto.entities.ProfileItem
@@ -43,6 +45,15 @@ interface AetherEditorSource {
     suspend fun scanMany(profile: ProfileItem, onOutput: (String) -> Unit, onCandidates: (List<String>) -> Unit): AetherScanResult? =
         scan(profile, onOutput)
     suspend fun scanForConverter(profile: ProfileItem): AetherScanResult? = scan(profile) {}
+    fun radarBudgetMs(profile: ProfileItem, verified: Boolean): Long =
+        java.util.concurrent.TimeUnit.SECONDS.toMillis(AetherSpeedSettings.radarTimeoutSeconds(verified))
+    suspend fun scanFromRadar(profile: ProfileItem, verified: Boolean, ipv6Only: Boolean, budgetMs: Long): AetherScanResult? = null
+    suspend fun scanFromLightning(profile: ProfileItem): AetherScanResult? = null
+    suspend fun scanForHomeSetup(profile: ProfileItem): List<AetherScanResult> = emptyList()
+    suspend fun scanForProfileAction(profile: ProfileItem, rebuild: Boolean): AetherScanResult? = null
+    suspend fun scanForCardRefresh(profile: ProfileItem, budgetMs: Long): AetherScanResult? =
+        scanForProfileAction(profile, rebuild = false)
+    suspend fun rankEndpoints(profile: ProfileItem, result: AetherScanResult): AetherScanResult? = null
     suspend fun scanReferences(profiles: List<ProfileItem>, onResult: suspend (Int, AetherScanResult?) -> Unit) {
         kotlinx.coroutines.coroutineScope {
             profiles.forEachIndexed { index, profile ->
@@ -95,6 +106,33 @@ class AetherEditorRepository(private val context: Context) : AetherEditorSource 
 
     override suspend fun scanForConverter(profile: ProfileItem): AetherScanResult? =
         AetherScanner.scan(context, profile, timeoutMs = 35_000L)
+
+    override fun radarBudgetMs(profile: ProfileItem, verified: Boolean): Long =
+        AetherRouteRefresh.radarBudgetMs(profile, verified)
+
+    override suspend fun scanFromRadar(profile: ProfileItem, verified: Boolean, ipv6Only: Boolean, budgetMs: Long): AetherScanResult? =
+        AetherRouteRefresh.scanForProfileAction(context, profile, verified, ipv6Only, radarBudgetMs = budgetMs)
+
+    override suspend fun scanFromLightning(profile: ProfileItem): AetherScanResult? =
+        AetherRouteRefresh.scanForProfileAction(context, profile, rebuild = true, quickLightning = true)
+
+    override suspend fun scanForHomeSetup(profile: ProfileItem): List<AetherScanResult> {
+        val speed = AetherSpeedSettings.quickScanDefaults.forQuickScan(30)
+        return AetherRouteRefresh.testProfile(context, profile, speed,
+            targetCount = AetherRouteRefresh.REFRESH_CANDIDATES, useProfileKeys = true,
+            trigger = "home-setup", fallbackPing = false, requireFullDownload = true, allowScanFallback = true)
+            .filter { it.points != null || it.scanFallback }
+            .map { it.route }
+    }
+
+    override suspend fun scanForProfileAction(profile: ProfileItem, rebuild: Boolean): AetherScanResult? =
+        AetherRouteRefresh.scanForProfileAction(context, profile, rebuild)
+
+    override suspend fun scanForCardRefresh(profile: ProfileItem, budgetMs: Long): AetherScanResult? =
+        AetherRouteRefresh.scanForProfileAction(context, profile, rebuild = false, actionBudgetMs = budgetMs)
+
+    override suspend fun rankEndpoints(profile: ProfileItem, result: AetherScanResult): AetherScanResult? =
+        AetherScanner.rankEndpoints(context, profile, result)
 
     override suspend fun scanReferences(profiles: List<ProfileItem>, onResult: suspend (Int, AetherScanResult?) -> Unit) =
         AetherScanner.scanReferences(context, profiles, onResult)

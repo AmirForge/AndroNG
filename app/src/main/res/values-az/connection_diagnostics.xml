@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connection_diagnostics_title">Şəbəkə və marşrut</string>
+    <string name="connection_diagnostics_network">Birbaşa şəbəkə</string>
+    <string name="connection_diagnostics_unknown_network">Naməlum şəbəkə</string>
+    <string name="connection_diagnostics_route">Marşrut</string>
+    <string name="connection_diagnostics_saved">Saxlanmış marşrut</string>
+    <string name="connection_diagnostics_standard">Standart marşrut</string>
+    <string name="connection_diagnostics_fallback">Standart marşrut · ehtiyat</string>
+    <string name="connection_diagnostics_pending">Tunel trafiki yoxlanır…</string>
+    <string name="connection_diagnostics_verified">Trafik tuneldən keçdi</string>
+    <string name="connection_diagnostics_verified_with_time">Trafik tuneldən keçdi · %1$d ms</string>
+    <string name="connection_diagnostics_failed">Tunel trafikinin yoxlanması uğursuz oldu</string>
+    <string name="connection_diagnostics_network_and_asn">%1$s · AS%2$d</string>
+    <string name="connection_diagnostics_asn">AS%1$d</string>
+</resources>

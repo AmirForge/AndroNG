@@ -7,8 +7,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.TextButton
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Animatable
@@ -17,7 +15,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -26,16 +23,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
@@ -45,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -79,9 +81,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.extension.toastError
+import com.v2ray.ang.handler.proGroupNumber
 import com.v2ray.ang.ui.compose.QRCodeDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
@@ -94,13 +98,25 @@ fun MainScreen(
     mainViewModel: MainViewModel,
     onAction: (MainAction) -> Unit,
     onNavigate: (MainDestination) -> Unit,
+    startupVisible: Boolean = false,
 ) {
     val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
+    when (uiState.homeSetup) {
+        HomeSetup.CHECKING, HomeSetup.PREPARING, HomeSetup.RETRY -> {
+            HomeSetupProgress(
+                failed = uiState.homeSetup == HomeSetup.RETRY,
+                onRetry = { onAction(MainAction.RetryHomeSetup) },
+            )
+            return
+        }
+        else -> Unit
+    }
     uiState.converter?.let { converter ->
         ConfigConverterScreen(converter, uiState, onAction)
         return
     }
     val groups = uiState.groups
+    val onboardingGuide = uiState.homeSetup == HomeSetup.GUIDE
     val isLoading by mainViewModel.isLoading.collectAsStateWithLifecycle()
     val isRunning = uiState.isRunning
     val isConnecting = uiState.status is MainStatus.Connecting
@@ -150,6 +166,7 @@ fun MainScreen(
         }
     }
     var refreshBurstOrigin by remember { mutableStateOf(Rect.Zero) }
+    val connected = uiState.connectedProfile
     val displayText = mainViewModel.formatStatus(uiState.status)
     val selectedGuid = uiState.selectedGuid
     val doubleColumnDisplay = uiState.doubleColumnDisplay
@@ -191,9 +208,41 @@ fun MainScreen(
     }
 
     val pagerState = rememberPagerState(
-        initialPage = 0,
+        initialPage = groups.indexOfFirst { it.id == uiState.selectedGroupId }.coerceAtLeast(0),
         pageCount = { groups.size.coerceAtLeast(1) }
     )
+    val coachAnchors = remember { HomeCoachAnchors() }
+    var coachStep by rememberSaveable { mutableStateOf<HomeCoachStep?>(null) }
+    var coachGuid by rememberSaveable { mutableStateOf<String?>(null) }
+    var coachScanOpen by rememberSaveable { mutableStateOf(false) }
+    val activeCoachStep = coachStep.takeIf { uiState.showHomeCoach }
+    val activePageId = groups.getOrNull(pagerState.settledPage)?.id
+    val coachConfig = if (uiState.showHomeCoach && coachStep == null) coachAnchors.firstConfig() else null
+    val canIntroduceCoach = !startupVisible && coachConfig != null && coachAnchors.find(HomeCoachStep.Radar) != null &&
+        !showSearch && !showScanModes && !isLoading && !uiState.isCreatingAether &&
+        !uiState.isTesting && uiState.pendingExternalImport == null && !uiState.proDialog && !uiState.usageOpen &&
+        uiState.proInfoGroup == null && !uiState.andromedaOpen && !uiState.diagnosticDialog &&
+        uiState.controlPanel.update == null && !drawerState.isOpen && !pagerState.isScrollInProgress &&
+        activePageId == uiState.selectedGroupId && !showDelAllConfirm && !showDelDuplicateConfirm &&
+        !showDelInvalidConfirm && showRemoveConfirm == null && shareTarget == null && shareQRCodeBitmap == null
+    LaunchedEffect(coachConfig, canIntroduceCoach) {
+        if (coachConfig != null && canIntroduceCoach) {
+            delay(350)
+            if (coachAnchors.find(HomeCoachStep.Radar) != null &&
+                coachAnchors.find(HomeCoachStep.Refresh, coachConfig) != null &&
+                coachAnchors.find(HomeCoachStep.Bolt, coachConfig) != null
+            ) {
+                coachGuid = coachConfig
+                coachStep = HomeCoachStep.Radar
+            }
+        }
+    }
+    val dismissCoach = {
+        coachStep = null
+        coachScanOpen = false
+        coachGuid = null
+        onAction(MainAction.DismissHomeCoach)
+    }
 
     val lazyListStates = remember { mutableStateMapOf<String, LazyListState>() }
     val lazyGridStates = remember { mutableStateMapOf<String, LazyGridState>() }
@@ -260,32 +309,20 @@ fun MainScreen(
     }
 
     if (uiState.andromedaOpen) AndromedaEasterEgg(onDismiss = { onAction(MainAction.DismissAndromeda) })
-    if (showScanModes) {
-        val labels = androidx.compose.ui.res.stringArrayResource(R.array.aether_scan_entries)
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showScanModes = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
-            title = { Text(stringResource(R.string.aether_lab_scan_mode), style = MaterialTheme.typography.titleMedium) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    com.v2ray.ang.enums.AetherScanMode.entries.forEachIndexed { index, mode ->
-                        ConfigChoiceCard(
-                            onClick = {
-                                showScanModes = false
-                                onAction(MainAction.ScanAllAetherEndpoints(mode))
-                            },
-                            title = labels[index],
-                            icon = R.drawable.ic_refresh_24dp,
-                        )
-                    }
-                }
+    val showCoachScan = activeCoachStep == HomeCoachStep.Radar && coachScanOpen
+    if (showScanModes || showCoachScan) {
+        RadarScanSheet(
+            schedule = uiState.effectiveRouteRefresh(),
+            managedSchedule = uiState.managedRouteRefreshSchedules[uiState.routeRefreshGroup],
+            onAction = onAction,
+            onDismiss = {
+                if (showCoachScan) coachScanOpen = false else showScanModes = false
             },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { showScanModes = false }) {
-                    Text(stringResource(android.R.string.cancel))
-                }
-            },
+            onCoachNext = if (showCoachScan) ({
+                coachScanOpen = false
+                coachStep = HomeCoachStep.Refresh
+            }) else null,
+            onCoachSkip = dismissCoach,
         )
     }
 
@@ -307,11 +344,42 @@ fun MainScreen(
         )
     }
     if (uiState.proDialog) ProCodeDialog(uiState, onAction)
+    if (uiState.homeSetup == HomeSetup.CHOOSE_CONFIG && !startupVisible && !uiState.proDialog && !isLoading && !uiState.isCreatingAether) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(stringResource(R.string.home_setup_choose)) },
+            text = uiState.homeFreeImportError?.let { message ->
+                { Text(stringResource(message), color = MaterialTheme.colorScheme.error) }
+            },
+            confirmButton = {
+                Button(onClick = { onAction(MainAction.OpenProSubscription) }) {
+                    Text(stringResource(R.string.home_pro_code))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { onAction(MainAction.ImportFreeConfiguration) }) {
+                    Text(stringResource(R.string.control_panel_free_config))
+                }
+            },
+        )
+    }
+    val proInfoGroup = groups.firstOrNull { it.id == uiState.proInfoGroup }
+    if (proInfoGroup != null) {
+        ProInfoSheet(
+            subscriptionName = proInfoGroup.remarks,
+            usage = uiState.liveSubscriptionStatus[proInfoGroup.id] ?: proInfoGroup.usageInfo,
+            schedule = uiState.effectiveRouteRefresh(proInfoGroup.id).takeIf { it.enabled },
+            nextSubscriptionUpdateAt = proInfoGroup.nextSubscriptionUpdateAt,
+            onDismiss = { onAction(MainAction.CloseProInfo) },
+            onReport = { onAction(MainAction.OpenUsageReportForGroup(proInfoGroup.id)) },
+        )
+    }
     if (uiState.usageOpen) UsageReportDialog(uiState, onAction)
     if (uiState.diagnosticDialog) DiagnosticOutRuleDialog(uiState, onAction)
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        gesturesEnabled = activeCoachStep == null,
         drawerContent = {
             MainDrawerContent(
                 drawerState = drawerState,
@@ -330,8 +398,26 @@ fun MainScreen(
         }
     ) {
         val colors = MaterialTheme.colorScheme
+        HomeCoachLayer(
+            anchors = coachAnchors.takeIf { uiState.showHomeCoach },
+            step = activeCoachStep,
+            target = activeCoachStep?.let { step ->
+                if (step == HomeCoachStep.Radar) coachAnchors.find(step)
+                else coachGuid?.let { coachAnchors.find(step, it) }
+            },
+            panelOpen = showCoachScan,
+            onSkip = dismissCoach,
+            onNext = {
+                when (activeCoachStep) {
+                    HomeCoachStep.Radar -> coachScanOpen = true
+                    HomeCoachStep.Refresh -> coachStep = HomeCoachStep.Bolt
+                    HomeCoachStep.Bolt -> dismissCoach()
+                    null -> Unit
+                }
+            },
+        ) { backdrop ->
         Scaffold(
-            modifier = Modifier.drawWithCache {
+            modifier = backdrop.drawWithCache {
                 val radius = maxOf(size.width, size.height) * 0.74f
                 val headerLight = Brush.radialGradient(
                     listOf(colors.primaryContainer, Color.Transparent),
@@ -431,11 +517,13 @@ fun MainScreen(
                         }
                         HomeHeader(
                             expired = expired || (usage != null && usage.total > 0L && usage.used >= usage.total),
+                            expiresAt = usage?.expire ?: 0L,
                             updateUrl = uiState.headerUpdateUrl,
                             animateGalaxy = showConnectionAnimation,
                             importing = isLoading || uiState.isCreatingAether,
-                            energised = uiState.rebuildingAether || (uiState.isRunning && uiState.status == MainStatus.Testing && uiState.testProgress == null),
+                            energised = uiState.rebuildingAether,
                             selectedGroupId = uiState.selectedGroupId,
+                            proActionOpen = uiState.proDialog || proInfoGroup?.id == uiState.selectedGroupId,
                             onAction = onAction,
                         )
                         uiState.controlPanel.banner?.let { banner ->
@@ -452,7 +540,7 @@ fun MainScreen(
                             selectedTabIndex = pagerState.currentPage.coerceIn(0, groups.lastIndex),
                             mainViewModel = mainViewModel,
                             onTabClick = { targetIndex ->
-                                scope.launch {
+                                if (!onboardingGuide) scope.launch {
                                     pagerState.navigateToPageOptimized(
                                         targetPage = targetIndex,
                                         animateAdjacentPage = true
@@ -465,18 +553,24 @@ fun MainScreen(
                     if (groups.isNotEmpty()) HorizontalPager(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize(),
-                        userScrollEnabled = true,
+                        userScrollEnabled = !onboardingGuide,
                         beyondViewportPageCount = 1,
                         key = { page -> groups.getOrNull(page)?.id ?: "group-page-$page" }
                     ) { page ->
                         val group = groups.getOrNull(page) ?: return@HorizontalPager
 
+                        CompositionLocalProvider(
+                            LocalHomeCoachAnchors provides coachAnchors.takeIf {
+                                uiState.showHomeCoach && group.id == activePageId
+                            },
+                        ) {
                         GroupPagerPage(
                             groupId = group.id,
                             starredTestGuids = uiState.starredTestGuids[group.id].orEmpty(),
                             endpointRefreshResults = uiState.endpointRefreshResults,
                             mainViewModel = mainViewModel,
                             selectedGuid = selectedGuid,
+                            connectedGuid = connected?.guid,
                             isPreparingAether = uiState.isCreatingAether || isLoading,
                             refreshingAetherGuid = uiState.refreshingAetherGuid,
                             rebuildingAether = uiState.rebuildingAether,
@@ -500,7 +594,7 @@ fun MainScreen(
                                 shareTarget = Triple(guid, profile, true)
                             },
                             onRemoveServer = removeServer,
-                            usageInfo = group.usageInfo,
+                            usageInfo = group.usageInfo.takeUnless { proGroupNumber(group.id) > 0 },
                             groupTitle = group.remarks,
                             onOpenLink = { url -> onAction(MainAction.OpenSubscriptionLink(url)) },
                             contentPadding = PaddingValues(
@@ -510,6 +604,7 @@ fun MainScreen(
                                 bottom = bottomBarHeight + progressClearance + 8.dp
                             )
                         )
+                        }
                     }
                 }
                 if (progress != null) {
@@ -522,20 +617,34 @@ fun MainScreen(
                             .onSizeChanged { progressHeightPx = it.height },
                     )
                 }
-                MainBottomBar(
-                    displayText = displayText,
-                    isRunning = isRunning,
-                    animateStars = showConnectionAnimation,
-                    onAction = { action ->
-                        if (action == MainAction.ToggleService && !isRunning && selectedGuid != null) {
-                            connectTapped = true
-                        }
-                        onAction(action)
-                    },
+                Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .onSizeChanged { bottomBarHeightPx = it.height }
-                )
+                        .onSizeChanged { bottomBarHeightPx = it.height },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    uiState.aetherRouteDiagnostics?.let { diagnostics ->
+                        val directNetwork = uiState.directNetworkDiagnostics
+                        ConnectionDiagnosticsCard(
+                            directNetwork?.let { diagnostics.copy(operatorName = it.operatorName, asn = it.asn) } ?: diagnostics,
+                            showDetails = BuildConfig.DEBUG,
+                        )
+                    }
+                    MainBottomBar(
+                        displayText = displayText,
+                        status = uiState.status,
+                        scanningList = uiState.testProgress != null,
+                        isRunning = isRunning,
+                        canConnect = uiState.canStartConnection,
+                        animateStars = showConnectionAnimation,
+                        onAction = { action ->
+                            if (action == MainAction.ToggleService && !isRunning && selectedGuid != null && uiState.canStartConnection) {
+                                connectTapped = true
+                            }
+                            onAction(action)
+                        },
+                    )
+                }
                 if (uiState.rebuildingAether && progress != null && refreshBurstOrigin.width > 0f) {
                     ConfigRefreshFlare(
                         originInRoot = refreshBurstOrigin,
@@ -543,6 +652,28 @@ fun MainScreen(
                         modifier = Modifier.matchParentSize(),
                     )
                 }
+            }
+        }
+        }
+    }
+}
+
+@Composable
+private fun HomeSetupProgress(failed: Boolean, onRetry: () -> Unit) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.widthIn(max = 360.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                if (!failed) CircularProgressIndicator()
+                Text(
+                    stringResource(if (failed) R.string.home_setup_failed else R.string.home_setup_preparing),
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                if (failed) Button(onClick = onRetry) { Text(stringResource(R.string.home_setup_retry)) }
             }
         }
     }
@@ -558,39 +689,22 @@ internal suspend fun pulseAetherRefreshHaptics(onPulse: () -> Unit) {
 @Composable
 private fun HomeHeader(
     expired: Boolean,
+    expiresAt: Long,
     updateUrl: String?,
     animateGalaxy: Boolean,
     importing: Boolean,
     energised: Boolean,
     selectedGroupId: String,
+    proActionOpen: Boolean,
     onAction: (MainAction) -> Unit,
 ) {
     val compactHeight = LocalConfiguration.current.screenHeightDp < 480
     val colors = MaterialTheme.colorScheme
     val galaxyActionLabel = stringResource(R.string.andromeda_galaxy_action)
     Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f, fill = false)) {
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = if (compactHeight) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.onBackground,
-                )
-                if (!compactHeight) {
-                    Text(
-                        text = stringResource(R.string.title_server),
-                        modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-            }
-            val artwork = Modifier.weight(1.7f).fillMaxHeight()
-                .offset(x = 6.dp, y = if (compactHeight) (-4).dp else (-10).dp)
+        Box(Modifier.fillMaxWidth()) {
+            val artwork = Modifier.fillMaxWidth(.64f).fillMaxHeight().align(Alignment.CenterEnd)
+                .offset(y = if (compactHeight) (-4).dp else (-3).dp)
                 .semantics { contentDescription = galaxyActionLabel }
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
                     role = Role.Button, onClickLabel = galaxyActionLabel) { onAction(MainAction.GalaxyTapped) }
@@ -603,33 +717,62 @@ private fun HomeHeader(
                 }
                 artworkScale.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
             }
-            Box(artwork) {
-                val scaledArtwork = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = artworkScale.value
-                    scaleY = artworkScale.value
+            Box(Modifier.matchParentSize()) {
+                Box(artwork) {
+                    val scaledArtwork = Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = artworkScale.value
+                        scaleY = artworkScale.value
+                    }
+                    if (displayedExpired) ExpiredSubscriptionPlanet(scaledArtwork)
+                    else ConnectionGalaxy(animated = animateGalaxy, energised = energised, modifier = scaledArtwork)
                 }
-                if (displayedExpired) ExpiredSubscriptionPlanet(scaledArtwork)
-                else ConnectionGalaxy(animated = animateGalaxy, energised = energised, modifier = scaledArtwork)
+            }
+            Column(Modifier.fillMaxWidth(.76f)) {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = if (compactHeight) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onBackground,
+                )
+                val proGroup = proGroupNumber(selectedGroupId) > 0
+                HeaderProButton(
+                    proGroup = proGroup,
+                    expiresAt = expiresAt,
+                    expired = expired,
+                    actionOpen = proActionOpen,
+                    modifier = Modifier.padding(top = 3.dp, bottom = 5.dp),
+                ) {
+                    onAction(if (proGroup) MainAction.OpenProInfo(selectedGroupId) else MainAction.OpenProSubscription)
+                }
             }
         }
         val freeConfigurationPage = isFreeConfigurationPage(selectedGroupId)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             HomeShortcut(
-                title = stringResource(R.string.menu_item_import_config_clipboard),
+                title = stringResource(R.string.home_import_clipboard),
                 icon = R.drawable.ic_copy,
+                modifier = Modifier.weight(1f, fill = false),
             ) { onAction(MainAction.ImportClipboard) }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val label = when {
                 freeConfigurationPage -> R.string.control_panel_free_config
                 expired -> R.string.subscription_expired_header
                 else -> R.string.home_update_list
             }
-            AndroLiquidShortcut(label = label, enabled = !importing && !expired) {
+            AndroLiquidShortcut(
+                label = label,
+                enabled = !importing && !expired,
+                modifier = Modifier.weight(1f, fill = false),
+                compact = true,
+                homeHeader = true,
+            ) {
                 onAction(if (freeConfigurationPage) MainAction.ImportFreeConfiguration else MainAction.UpdateGroupSubscription(selectedGroupId))
             }
             if (updateUrl != null) {
                 val updateDescription = stringResource(R.string.andro_header_update)
-                Spacer(Modifier.weight(1f))
                 TextButton(onClick = { onAction(MainAction.OpenSubscriptionLink(updateUrl)) },
                     modifier = Modifier.size(52.dp),
                     contentPadding = PaddingValues(0.dp)) {
@@ -641,7 +784,6 @@ private fun HomeHeader(
                     )
                 }
             }
-            }
         }
     }
 }
@@ -650,19 +792,18 @@ internal fun isFreeConfigurationPage(groupId: String): Boolean =
     groupId.isEmpty() || groupId == com.v2ray.ang.AppConfig.DEFAULT_SUBSCRIPTION_ID
 
 @Composable
-private fun HomeShortcut(title: String, icon: Int, enabled: Boolean = true, onClick: () -> Unit) {
+private fun HomeShortcut(title: String, icon: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
-        enabled = enabled,
         shape = CircleShape,
         color = colors.surfaceContainerHigh,
-        contentColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
+        contentColor = colors.onSurface,
         border = BorderStroke(0.75.dp, colors.primary.copy(alpha = 0.58f)),
-        modifier = Modifier.animateContentSize(tween(320)),
+        modifier = modifier.animateContentSize(tween(180)),
     ) {
         Row(
-            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+            modifier = Modifier.height(HomeHeaderButtonHeight).padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -670,9 +811,9 @@ private fun HomeShortcut(title: String, icon: Int, enabled: Boolean = true, onCl
                 painterResource(icon),
                 contentDescription = null,
                 modifier = Modifier.size(17.dp),
-                tint = if (enabled) colors.primary else colors.primary.copy(alpha = 0.38f),
+                tint = colors.primary,
             )
-            Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }

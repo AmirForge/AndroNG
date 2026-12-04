@@ -14,6 +14,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -31,10 +32,17 @@ import androidx.compose.ui.unit.dp
 import com.v2ray.ang.R
 import kotlin.math.sin
 
+internal val HomeHeaderButtonHeight = 44.dp
+internal val HomeHeaderButtonRadius = 12.dp
+internal val HomeHeaderButtonShape = RoundedCornerShape(HomeHeaderButtonRadius)
+
 @Composable
 internal fun AndroLiquidShortcut(
     label: Int, enabled: Boolean,
-    modifier: Modifier = Modifier, onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    homeHeader: Boolean = false,
+    onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val deformation = remember { Animatable(1f) }
@@ -87,13 +95,15 @@ internal fun AndroLiquidShortcut(
                     else -> R.drawable.ic_refresh_24dp
                 }
                 Row(
-                    Modifier.heightIn(min = 50.dp).padding(horizontal = 16.dp),
+                    (if (homeHeader) Modifier.height(HomeHeaderButtonHeight) else Modifier.heightIn(min = if (compact) 48.dp else 50.dp))
+                        .padding(horizontal = if (compact) 10.dp else 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
                     Icon(painterResource(icon), null, Modifier.size(18.dp), tint = colors.primary)
                     Text(stringResource(current), color = colors.onSurface,
-                        style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                        maxLines = if (compact) 2 else 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

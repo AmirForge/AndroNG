@@ -16,6 +16,8 @@ class LauncherManagerTest {
         assertTrue(LauncherManager.hasUsableServer(profile(EConfigType.AETHER, null)))
         assertTrue(LauncherManager.hasUsableServer(profile(EConfigType.AETHER, "")))
         assertTrue(LauncherManager.hasUsableServer(profile(EConfigType.AETHER, "162.159.198.1")))
+        val pending = profile(EConfigType.AETHER, null).apply { aetherSetupPending = true }
+        assertTrue(LauncherManager.hasUsableServer(pending))
     }
 
     @Test

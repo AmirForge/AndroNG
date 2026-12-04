@@ -1,11 +1,14 @@
 package com.v2ray.ang.core
 
+import com.v2ray.ang.AppConfig
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.VpnService
+import com.v2ray.ang.core.AetherRouteRefresh.Companion.matchesEndpointFamily
 import com.v2ray.ang.dto.AetherEndpoint
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.enums.AetherIpVersion
 import com.v2ray.ang.enums.AetherProtocol
 import com.v2ray.ang.enums.AetherScanNetwork
 import com.v2ray.ang.enums.AetherTransport
@@ -22,6 +25,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.TimeUnit
+import java.io.File
 
 data class AetherScanResult(
     val endpoint: AetherEndpoint,
@@ -34,6 +42,7 @@ object AetherScanner {
 
     internal const val SCAN_TIMEOUT_MS = 15_000L
     private const val DIAGNOSTIC_SCAN_TIMEOUT_MS = 25_000L
+    private const val RANK_TEST_TIMEOUT_MS = 10_000L
 
     private val masqueGateway = Regex("""selected MASQUE gateway (\S+)""")
     private val wireguardEndpoint = Regex("""selected WireGuard endpoint (\S+)""")
@@ -43,23 +52,49 @@ object AetherScanner {
     private val exitAccepted = Regex("""exit location \S+ accepted""")
     private val exitRejected = Regex("""exit location \S+ rejected""")
 
+    internal fun applyScan(profile: ProfileItem, result: AetherScanResult) {
+        val protocol = AetherProtocol.fromString(profile.aetherProtocol)
+        val candidates = result.candidates.ifEmpty { listOf(encode(result)) }.take(endpointCount(profile))
+        result.transport?.let { profile.aetherTransport = it.type }
+        // Keep a single-family profile compatible with the endpoint selected by a new scan.
+        val configuredFamily = AetherIpVersion.fromString(profile.aetherIpVersion)
+        val selectedFamily = familyAfterScan(configuredFamily, result)
+        if (selectedFamily != configuredFamily) profile.aetherIpVersion = selectedFamily.type
+        profile.aetherEndpoints = candidates.takeIf { endpointCount(profile) > 1 }
+        if (protocol.twoHops) {
+            profile.aetherWiwOuter = result.endpoint.toString()
+            result.innerHop?.let { profile.aetherWiwInner = it.toString() }
+        } else {
+            profile.server = result.endpoint.host
+            profile.serverPort = result.endpoint.port.toString()
+        }
+        profile.description = com.v2ray.ang.handler.AngConfigManager.generateDescription(profile)
+        profile.aetherSetupPending = null
+    }
+
+    internal fun familyAfterScan(configured: AetherIpVersion, result: AetherScanResult): AetherIpVersion = when {
+        configured == AetherIpVersion.V4 && result.matchesEndpointFamily(AetherIpVersion.V6) -> AetherIpVersion.V6
+        configured == AetherIpVersion.V6 && result.matchesEndpointFamily(AetherIpVersion.V4) -> AetherIpVersion.V4
+        else -> configured
+    }
+
     internal suspend fun prepareNetwork(
         context: Context,
         allowVpnDisconnect: Boolean = true,
-        ownServiceRunning: Boolean = false,
+        stopOwnService: Boolean = false,
     ): Boolean = withContext(Dispatchers.IO) {
         val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return@withContext true
         fun usesVpn(): Boolean = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
             ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
 
         val vpnOnDefaultNetwork = usesVpn()
-        if (!vpnOnDefaultNetwork && !ownServiceRunning) return@withContext true
+        if (!vpnOnDefaultNetwork && !stopOwnService) return@withContext true
         if (!allowVpnDisconnect) return@withContext false
         if (vpnOnDefaultNetwork && VpnService.prepare(context) != null) return@withContext false
 
-        LauncherManager.stopService(context)
-        if (vpnOnDefaultNetwork) com.v2ray.ang.helper.MessageHelper.sendSoarCommand(context, "stop")
-        withTimeoutOrNull(5_000L) {
+        withTimeoutOrNull(8_000L) {
+            LauncherManager.awaitStopDispatch(context)
+            if (vpnOnDefaultNetwork) com.v2ray.ang.helper.MessageHelper.sendSoarCommand(context, "stop")
             while (usesVpn()) delay(150)
             true
         } ?: false
@@ -71,16 +106,25 @@ object AetherScanner {
         onOutput: (String) -> Unit = {},
         onCandidates: (List<String>) -> Unit = {},
         timeoutMs: Long = SCAN_TIMEOUT_MS,
+        keysDir: File? = null,
+        candidateLimit: Int = endpointCount(profile),
+        excluded: Set<String> = emptySet(),
+        emptyScanLimit: Int? = null,
+        ipv6Only: Boolean = AetherRouteRefresh.read().ipv6Only,
     ): AetherScanResult? {
+        val scanProfile = AetherRouteRefresh.forEndpointScan(profile, ipv6Only)
         val partial = java.util.concurrent.atomic.AtomicReference<List<String>>(emptyList())
         return withTimeoutOrNull(timeoutMs) {
-            AetherCoreManager.withProbeExit(context, AetherExit.of(profile), "aether-scan") { exitPort ->
-                collectTransportCandidates(profile, onOutput, { candidates ->
+            val discover: suspend (Int?) -> AetherScanResult? = { exitPort ->
+                collectTransportCandidates(scanProfile, onOutput, { candidates ->
                     partial.set(candidates.toList())
                     onCandidates(candidates)
-                }, timeoutMs) { next, output, timeout ->
-                    scanOnce(context, next, output, timeout, exitPort)
+                }, timeoutMs, candidateLimit, excluded, emptyScanLimit) { next, output, timeout ->
+                    scanOnce(context, next, output, timeout, exitPort, keysDir)
                 }
+            }
+            if (keysDir != null) discover(null) else {
+                AetherCoreManager.withProbeExit(context, AetherExit.of(profile), "aether-scan") { discover(it) }
             }
         } ?: partial.get().firstOrNull()?.let(::decode)?.copy(candidates = partial.get())
     }
@@ -101,12 +145,17 @@ object AetherScanner {
                     val diagnostic = profiles.all {
                         it.subscriptionId == com.v2ray.ang.ui.main.AETHER_DIAGNOSTIC_GROUP
                     }
-                    val budget = if (diagnostic) DIAGNOSTIC_SCAN_TIMEOUT_MS else 10_000L
+                    val budget = if (diagnostic || profiles.any { it.aetherScanMode == "ironclad" }) {
+                        DIAGNOSTIC_SCAN_TIMEOUT_MS
+                    } else 10_000L
                     withTimeoutOrNull(budget) {
                         AetherCoreManager.withProbeExit(context, AetherExit.of(profiles.first()), "aether-reference-scan") { port ->
                             coroutineScope {
                                 profiles.mapIndexed { index, profile -> async {
-                                    val result = collectTransportCandidates(profile, {}, { partial[index].set(it.toList()) }, budget) { next, output, timeout ->
+                                    val candidateLimit = if (profile.aetherScanMode == "ironclad") {
+                                        (profile.aetherEndpointCount ?: 1).coerceIn(1, 100)
+                                    } else endpointCount(profile)
+                                    val result = collectTransportCandidates(profile, {}, { partial[index].set(it.toList()) }, budget, candidateLimit) { next, output, timeout ->
                                         scanOnce(context, next, output, timeout, port)
                                     }
                                     synchronized(reported) {
@@ -146,28 +195,43 @@ object AetherScanner {
         onOutput: (String) -> Unit,
         onCandidates: (List<String>) -> Unit,
         timeoutMs: Long = SCAN_TIMEOUT_MS,
+        candidateLimit: Int = endpointCount(profile),
+        excluded: Set<String> = emptySet(),
+        emptyScanLimit: Int? = null,
         scan: suspend (ProfileItem, (String) -> Unit, Long) -> AetherScanResult?,
     ): AetherScanResult? = coroutineScope {
-        val count = endpointCount(profile)
+        val count = candidateLimit
         val transports = scanTransports(profile)
         val overMasque = AetherProtocol.fromString(profile.aetherProtocol).overMasque
+        val family = AetherIpVersion.fromString(profile.aetherIpVersion)
         val found = linkedSetOf<String>()
         val lock = Any()
-        val done = CompletableDeferred<AetherScanResult?>()
+        val done = CompletableDeferred<Unit>()
         val remaining = AtomicInteger(transports.size)
-        var published = 0
+        var publishedCount = 0
+
+        fun publishProgress() {
+            if (publishedCount == found.size) return
+            onCandidates(found.toList())
+            publishedCount = found.size
+        }
+
         fun collect(result: AetherScanResult, transport: AetherTransport) = synchronized(lock) {
+            if (!result.matchesEndpointFamily(family)) return@synchronized
             val tagged = encode(result.copy(candidates = emptyList(), transport = transport.takeIf { overMasque }))
-            if (found.size < count && found.add(tagged)) {
-                onCandidates(found.toList())
-                published = found.size
-                if (found.size == count) done.complete(decode(found.first())!!.copy(candidates = found.toList()))
+            if (tagged !in excluded && found.size < count && found.add(tagged)) {
+                if (found.size % 10 == 0 || found.size == count) publishProgress()
+                if (found.size == count) done.complete(Unit)
             }
         }
         val jobs = transports.map { transport -> launch {
             try {
                 val next = profile.copy(aetherTransport = transport.type, aetherEndpointCount = count)
-                val result = collectCandidates(next, onOutput, {}, timeoutMs, onCandidate = { collect(it, transport) }) { output, timeout ->
+                val excludedForTransport = excluded.mapNotNull(::decode).filter {
+                    it.transport == null || it.transport == transport
+                }.map { encode(it.copy(transport = null)) }.toSet()
+                val result = collectCandidates(next, onOutput, {}, timeoutMs, excludedForTransport,
+                    onCandidate = { collect(it, transport) }, candidateLimit = count, emptyScanLimit = emptyScanLimit) { output, timeout ->
                     scan(next, output, timeout)
                 }
                 result?.let { value ->
@@ -177,7 +241,7 @@ object AetherScanner {
                 done.completeExceptionally(cancelled)
                 throw cancelled
             } finally {
-                if (remaining.decrementAndGet() == 0) done.complete(null)
+                if (remaining.decrementAndGet() == 0) done.complete(Unit)
             }
         } }
         try {
@@ -186,14 +250,10 @@ object AetherScanner {
             jobs.forEach { it.cancel() }
             withContext(NonCancellable) { jobs.forEach { it.cancelAndJoin() } }
             done.cancel()
-            // Publish useful partial work even when the caller's shorter deadline cancels this scan.
-            synchronized(lock) {
-                if (found.size != published) { onCandidates(found.toList()); published = found.size }
-            }
+            synchronized(lock) { publishProgress() }
         }
         synchronized(lock) {
             val values = found.toList()
-            if (values.size != published) onCandidates(values)
             values.firstOrNull()?.let(::decode)?.copy(candidates = values)
         }
     }
@@ -205,17 +265,23 @@ object AetherScanner {
         timeoutMs: Long = SCAN_TIMEOUT_MS,
         excluded: Set<String> = emptySet(),
         onCandidate: (AetherScanResult) -> Unit = {},
+        candidateLimit: Int = endpointCount(profile),
+        emptyScanLimit: Int? = null,
         scan: suspend ((String) -> Unit, Long) -> AetherScanResult?,
     ): AetherScanResult? {
-        val count = endpointCount(profile)
-        if (count == 1 && excluded.isEmpty()) return scan(onOutput, timeoutMs)
+        val count = candidateLimit
+        val family = AetherIpVersion.fromString(profile.aetherIpVersion)
+        if (count == 1 && excluded.isEmpty() && emptyScanLimit == null) {
+            return scan(onOutput, timeoutMs)?.takeIf { it.matchesEndpointFamily(family) }
+        }
         val found = linkedSetOf<String>()
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
         var emptyScans = 0
         var publishedCount = 0
-        while (found.size < count && System.nanoTime() < deadline && emptyScans < 3) {
+        while (found.size < count && System.nanoTime() < deadline && emptyScans < (emptyScanLimit ?: 3)) {
             val before = found.size
             fun collect(result: AetherScanResult) {
+                if (!result.matchesEndpointFamily(family)) return
                 val encoded = encode(result)
                 if (found.size >= count || encoded in excluded || !found.add(encoded)) return
                 onCandidate(result)
@@ -256,6 +322,62 @@ object AetherScanner {
     fun candidates(profile: ProfileItem): List<AetherScanResult> = profile.aetherEndpoints.orEmpty()
         .asSequence().filterNotNull().mapNotNull(::decode).distinct().take(endpointCount(profile)).toList()
 
+    /** All candidates share a direct exit and have separate SOCKS listeners for the traffic check. */
+    internal suspend fun rankEndpoints(
+        context: Context, profile: ProfileItem, result: AetherScanResult, keysDir: File? = null,
+    ): AetherScanResult? {
+        val routes = result.candidates.ifEmpty { listOf(encode(result)) }.distinct()
+        val rank: suspend (Int?) -> AetherScanResult? = { exitPort ->
+            coroutineScope {
+                val parallelism = Semaphore(10)
+                val portAllocation = kotlinx.coroutines.sync.Mutex()
+                val ports = mutableSetOf<Int>()
+                val checked = routes.map { route ->
+                    async(Dispatchers.IO) {
+                        parallelism.withPermit {
+                            val candidate = decode(route) ?: return@withPermit null
+                            val protocol = AetherProtocol.fromString(profile.aetherProtocol)
+                            val pinned = profile.copy(
+                                server = candidate.endpoint.host,
+                                serverPort = candidate.endpoint.port.toString(),
+                                aetherWiwOuter = candidate.endpoint.toString().takeIf { protocol.twoHops },
+                                aetherWiwInner = candidate.innerHop?.toString(),
+                                aetherTransport = candidate.transport?.type ?: profile.aetherTransport,
+                                aetherEndpoints = null,
+                                aetherEndpointCount = 1,
+                            )
+                            val port = portAllocation.withLock {
+                                generateSequence { AetherDelayTester.allocateTestPort(AetherCoreManager.socksPort) }
+                                    .first(ports::add)
+                            }
+                            val start = System.nanoTime()
+                            val deadline = start + TimeUnit.MILLISECONDS.toNanos(RANK_TEST_TIMEOUT_MS)
+                            withTimeoutOrNull(RANK_TEST_TIMEOUT_MS) {
+                                val pinnedCore = AetherCore.of(pinned, port)
+                                val core = pinnedCore.copy(arguments =
+                                    pinnedCore.arguments.filterNot { it == "--quick-reconnect" } + "--no-quick-reconnect")
+                                AetherCoreManager.withLocalTestProcess(context, core, exitPort, port, keysDir) { output ->
+                                    val ready = AetherDelayTester.awaitListening(port, output, deadline) { line ->
+                                        line.contains("tunnel ended") || line.contains("rescanning")
+                                    }
+                                    if (!ready) return@withLocalTestProcess null
+                                    val delay = AetherDelayTester.cancellableRequestDelay(
+                                        port, AppConfig.DELAY_TEST_URL_CLOUDFLARE, deadline, firstSuccess = true,
+                                    )
+                                    (route to (System.nanoTime() - start)).takeIf { delay > 0 }
+                                }
+                            }
+                        }
+                    }
+                }.awaitAll().filterNotNull().sortedBy { it.second }.map { it.first }
+                checked.firstOrNull()?.let(::decode)?.copy(candidates = checked)
+            }
+        }
+        return if (keysDir != null) rank(null) else {
+            AetherCoreManager.withProbeExit(context, AetherExit.of(profile), "aether-radar-ranking") { rank(it) }
+        }
+    }
+
     private val candidate = Regex("""candidate ok (\S+) rtt=""")
 
     private suspend fun scanOnce(
@@ -263,18 +385,22 @@ object AetherScanner {
         profile: ProfileItem,
         onOutput: (String) -> Unit,
         timeoutMs: Long = SCAN_TIMEOUT_MS,
-        exitPort: Int,
+        exitPort: Int?,
+        keysDir: File? = null,
     ): AetherScanResult? {
         val protocol = AetherProtocol.fromString(profile.aetherProtocol)
         val port = withContext(Dispatchers.IO) { AetherCoreManager.scanPort(profile) }
+        val family = AetherIpVersion.fromString(profile.aetherIpVersion)
+        val matchEndpoint = matcher(protocol, exitRuled = !profile.aetherExitLoc.isNullOrBlank())
         return AetherCoreManager.runUntilOnExit(
             context = context,
-            arguments = AetherCoreManager.buildArguments(profile, port, scan = true),
+            arguments = AetherCoreManager.withoutFragment(AetherCoreManager.buildArguments(profile, port, scan = true)),
             exitPort = exitPort,
             timeoutMs = timeoutMs,
             source = "aether-scan",
             onOutput = onOutput,
-            match = matcher(protocol, exitRuled = !profile.aetherExitLoc.isNullOrBlank()),
+            match = { line -> matchEndpoint(line)?.takeIf { it.matchesEndpointFamily(family) } },
+            keysDir = keysDir,
         )
     }
 

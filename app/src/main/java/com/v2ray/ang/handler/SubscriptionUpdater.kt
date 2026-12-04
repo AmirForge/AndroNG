@@ -12,14 +12,19 @@ import androidx.work.multiprocess.RemoteWorkManager
 import androidx.work.workDataOf
 import com.v2ray.ang.AngApplication
 import com.v2ray.ang.AppConfig
-import com.v2ray.ang.dto.SubscriptionUpdateMessage
+import com.v2ray.ang.dto.entities.SubscriptionCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.util.LogUtil
 import java.util.concurrent.TimeUnit
 
 object SubscriptionUpdater {
 
-    internal const val UPDATE_INTERVAL_MINUTES = 300L
+    internal const val UPDATE_INTERVAL_MINUTES = 60L
+
+    internal fun nextUpdateAt(lastUpdated: Long): Long? =
+        lastUpdated.takeIf { it > 0 }?.plus(TimeUnit.MINUTES.toMillis(UPDATE_INTERVAL_MINUTES))
 
     // -------------------------------------------------------------------------
     // Public API — the only methods external callers should ever use
@@ -125,11 +130,7 @@ object SubscriptionUpdater {
         val lastUpdated = subItem.lastUpdated
         val intervalMillis = intervalMinutes * 60 * 1000L
         val now = System.currentTimeMillis()
-        var initialDelayMillis = if (lastUpdated <= 0L) {
-            intervalMillis
-        } else {
-            maxOf(0L, lastUpdated + intervalMillis - now)
-        }
+        var initialDelayMillis = nextUpdateAt(lastUpdated)?.let { (it - now).coerceAtLeast(0L) } ?: intervalMillis
 
         // Add a small floor to initial delay to prevent rapid rescheduling loops.
         if (existingWorkPolicy == ExistingPeriodicWorkPolicy.REPLACE && initialDelayMillis < 5000L) {
@@ -172,26 +173,29 @@ object SubscriptionUpdater {
         @SuppressLint("MissingPermission")
         override suspend fun doWork(): Result {
             val subId = inputData.getString(KEY_SUB_ID)
-            LogUtil.i(AppConfig.TAG, "SubscriptionUpdater update starting via Service: $subId")
+            LogUtil.i(AppConfig.TAG, "SubscriptionUpdater background update starting: $subId")
 
             if (subId.isNullOrEmpty()) {
                 LogUtil.w(AppConfig.TAG, "SubscriptionUpdater: missing subId in worker input")
                 return Result.success()
             }
 
-            if (ManagedSubscriptionUpdate.handles(subId)) {
-                return if (ManagedSubscriptionUpdate.refresh(applicationContext, subId)) Result.success() else Result.retry()
+            return withContext(Dispatchers.IO) {
+                val sub = MmkvManager.decodeSubscription(subId)
+                if (sub == null || !sub.enabled) return@withContext Result.success()
+                val updated = withSubscriptionNetwork(applicationContext) { network ->
+                    if (ManagedSubscriptionUpdate.handles(subId)) {
+                        ManagedSubscriptionUpdate.refresh(applicationContext, subId, network)
+                    } else {
+                        val result = AngConfigManager.updateConfigViaSub(SubscriptionCache(subId, sub), network)
+                        if (result.successCount > 0) {
+                            MessageHelper.sendMsg2UI(applicationContext, AppConfig.MSG_SERVERS_CHANGED, subId)
+                        }
+                        result.failureCount == 0
+                    }
+                }
+                if (updated == true) Result.success() else Result.retry()
             }
-
-            // v2meda: a subscription gone has nothing to update.
-            if (!updateLastUpdatedAndReschedule(applicationContext, subId)) return Result.success()
-
-            MessageHelper.sendMsg2SubscriptionService(
-                applicationContext,
-                SubscriptionUpdateMessage(AppConfig.MSG_SUB_UPDATE_START, true, listOf(subId))
-            )
-
-            return Result.success()
         }
     }
 }

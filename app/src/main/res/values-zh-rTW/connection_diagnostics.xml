@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connection_diagnostics_title">網路與路由</string>
+    <string name="connection_diagnostics_network">直連網路</string>
+    <string name="connection_diagnostics_unknown_network">未知網路</string>
+    <string name="connection_diagnostics_route">路由</string>
+    <string name="connection_diagnostics_saved">已儲存的路由</string>
+    <string name="connection_diagnostics_standard">一般路由</string>
+    <string name="connection_diagnostics_fallback">一般路由 · 備援</string>
+    <string name="connection_diagnostics_pending">正在驗證通道流量…</string>
+    <string name="connection_diagnostics_verified">流量已通過通道</string>
+    <string name="connection_diagnostics_verified_with_time">流量已通過通道 · %1$d 毫秒</string>
+    <string name="connection_diagnostics_failed">通道流量驗證失敗</string>
+    <string name="connection_diagnostics_network_and_asn">%1$s · AS%2$d</string>
+    <string name="connection_diagnostics_asn">AS%1$d</string>
+</resources>

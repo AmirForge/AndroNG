@@ -1,5 +1,6 @@
 package com.v2ray.ang.ui.main
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -10,12 +11,24 @@ import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.v2ray.ang.AngApplication
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.core.AetherNetworkMemory
 import com.v2ray.ang.core.LauncherManager
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
@@ -54,8 +67,6 @@ import com.v2ray.ang.ui.subscription.SubSettingActivity
 import com.v2ray.ang.ui.userasset.UserAssetActivity
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,8 +84,8 @@ class MainActivity : HelperBaseComponentActivity() {
         MainViewModel.Factory(application, MainRepository(application as AngApplication))
     }
 
-    private var connectionPreflightJob: Job? = null
-    private var connectionPreflightGeneration = 0L
+    private var connectionRequestGeneration = 0L
+    private var showLaunchArtwork by mutableStateOf(false)
 
     private val requestVpnPermission =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -116,15 +127,28 @@ class MainActivity : HelperBaseComponentActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        showLaunchArtwork = savedInstanceState == null &&
+            intent.action == Intent.ACTION_MAIN && ValueAnimator.areAnimatorsEnabled()
+        setTheme(R.style.AppThemeDayNight_NoActionBar)
         super.onCreate(savedInstanceState)
         mainViewModel.onAction(MainAction.Initialize)
         if (savedInstanceState == null) importSharedAether(intent)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                withContext(Dispatchers.IO) {
+                    AetherNetworkMemory.observe(application).collect { (_, identity) ->
+                        mainViewModel.updateDirectNetwork(identity)
+                    }
+                }
+            }
+        }
 
         checkAndRequestPermission(PermissionType.POST_NOTIFICATIONS) {}
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.hasExtra(EXTRA_AETHER_IMPORT)) showLaunchArtwork = false
         importSharedAether(intent)
     }
 
@@ -144,8 +168,10 @@ class MainActivity : HelperBaseComponentActivity() {
     @Composable
     override fun ScreenContent() {
         BackHandler { moveTaskToBack(false) }
+        Box(Modifier.fillMaxSize()) {
         MainScreen(
             mainViewModel = mainViewModel,
+            startupVisible = showLaunchArtwork,
             onAction = { action ->
                 when (action) {
                     MainAction.BuyProCode -> openContact("v2medaCharge_bot")
@@ -171,6 +197,10 @@ class MainActivity : HelperBaseComponentActivity() {
             },
             onNavigate = { route -> navigateTo(route) },
         )
+            AnimatedVisibility(visible = showLaunchArtwork, exit = fadeOut(tween(160))) {
+                AndromedaLaunchArtwork(window, onFinished = { showLaunchArtwork = false })
+            }
+        }
     }
 
     private fun shareToClipboard(guid: String): Boolean =
@@ -216,8 +246,7 @@ class MainActivity : HelperBaseComponentActivity() {
     }
 
     private fun handleFabAction() {
-        connectionPreflightGeneration++
-        connectionPreflightJob?.cancel()
+        connectionRequestGeneration++
         if (mainViewModel.uiState.value.isCreatingAether) return
         if (mainViewModel.uiState.value.isRunning) {
             LauncherManager.stopService(this)
@@ -230,6 +259,10 @@ class MainActivity : HelperBaseComponentActivity() {
     }
 
     private fun requestPreparedAetherConnection(guid: String) {
+        if (!mainViewModel.uiState.value.canStartConnection) {
+            mainViewModel.onAction(MainAction.CancelPreparedAetherConnection)
+            return
+        }
         if (!mainViewModel.claimPreparedAetherConnection(guid)) return
         try {
             val permission = if (SettingsManager.isVpnMode()) VpnService.prepare(this) else null
@@ -266,35 +299,26 @@ class MainActivity : HelperBaseComponentActivity() {
     }
 
     private fun requestServiceStart(restart: Boolean = false) {
-        connectionPreflightJob?.cancel()
+        if (!mainViewModel.uiState.value.canStartConnection) return
         val guid = mainViewModel.uiState.value.selectedGuid ?: return
-        val generation = ++connectionPreflightGeneration
-        connectionPreflightJob = lifecycleScope.launch {
-            try {
-                val missing = mainViewModel.needsWarpKeys(guid)
-                if (generation != connectionPreflightGeneration || mainViewModel.uiState.value.selectedGuid != guid) return@launch
-                if (missing) {
-                    // Reuse the card bolt owner: fresh WARP, endpoint scan, existing feedback, then acknowledged start.
-                    mainViewModel.onAction(MainAction.RefreshAetherProfile(guid, true))
-                } else if (restart) LauncherManager.restartServiceOrStart(this@MainActivity) {
-                    if (generation == connectionPreflightGeneration && mainViewModel.uiState.value.selectedGuid == guid && !isFinishing && !isDestroyed)
-                        requestNormalServiceStart()
-                } else requestNormalServiceStart()
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) {
-                LogUtil.e(AppConfig.TAG, "Connection key preflight failed guid=$guid", error)
-                toastError(R.string.toast_services_failure)
+        val generation = ++connectionRequestGeneration
+        if (restart) LauncherManager.restartServiceOrStart(this) {
+            if (generation == connectionRequestGeneration && mainViewModel.uiState.value.selectedGuid == guid && !isFinishing && !isDestroyed) {
+                requestNormalServiceStart()
             }
+        } else {
+            requestNormalServiceStart()
         }
     }
 
     private fun requestNormalServiceStart() {
-        if (!SettingsManager.isVpnMode()) {
-            startV2Ray()
-            return
+        try {
+            val permission = if (SettingsManager.isVpnMode()) VpnService.prepare(this) else null
+            if (permission == null) startV2Ray() else requestVpnPermission.launch(permission)
+        } catch (error: Exception) {
+            LogUtil.e(AppConfig.TAG, "Could not start connection from the main screen", error)
+            toastError(R.string.toast_services_failure)
         }
-        val intent = VpnService.prepare(this)
-        if (intent == null) startV2Ray() else requestVpnPermission.launch(intent)
     }
 
     private fun handleLayoutTestClick() {
@@ -396,8 +420,7 @@ class MainActivity : HelperBaseComponentActivity() {
     private fun setSelectServer(guid: String) {
         val selected = mainViewModel.uiState.value.selectedGuid
         if (guid != selected) {
-            connectionPreflightGeneration++
-            connectionPreflightJob?.cancel()
+            connectionRequestGeneration++
             val running = mainViewModel.uiState.value.isRunning
             mainViewModel.updateSelectedGuid(guid)
             if (running) requestServiceStart(restart = true)

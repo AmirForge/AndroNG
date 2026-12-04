@@ -68,6 +68,20 @@ class AetherEndpointCandidatesTest {
     }
 
     @Test
+    fun `configured retries also apply when a single endpoint is requested`() = runTest {
+        val candidate = AetherScanResult(AetherEndpoint("162.159.197.1", 443))
+        var scans = 0
+
+        val result = AetherScanner.collectCandidates(profile(1), {}, {}, emptyScanLimit = 3) { _, _ ->
+            scans++
+            candidate.takeIf { scans == 3 }
+        }
+
+        assertEquals(candidate.endpoint, result?.endpoint)
+        assertEquals(3, scans)
+    }
+
+    @Test
     fun `empty scans finish and cancellation propagates without a partial result`() = runTest {
         var scans = 0
         assertNull(AetherScanner.collectCandidates(profile(10), {}, {}) { _, _ -> scans++; null })

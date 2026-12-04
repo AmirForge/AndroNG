@@ -7,6 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.dto.entities.SubscriptionCache
+import com.v2ray.ang.dto.entities.SubscriptionItem
+import com.v2ray.ang.enums.AetherScanMode
 import com.v2ray.ang.enums.EConfigType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
@@ -26,10 +29,11 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
-import org.mockito.kotlin.doNothing
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.UseConstructor
 import org.mockito.Answers
 import org.mockito.kotlin.verify
@@ -53,6 +57,12 @@ class MainViewModelAetherAutoConnectTest {
     @BeforeEach
     fun prepare() = runBlocking {
         Dispatchers.setMain(UnconfinedTestDispatcher(scheduler))
+        org.mockito.Mockito.mockStatic(MMKV::class.java).use { native ->
+            val settings = mock<MMKV>()
+            whenever(settings.decodeString(eq(AppConfig.PREF_LOGLEVEL), anyOrNull())).thenReturn("none")
+            native.`when`<MMKV> { MMKV.mmkvWithID("SETTING", MMKV.MULTI_PROCESS_MODE) }.thenReturn(settings)
+            com.v2ray.ang.util.LogUtil.refreshLogLevel()
+        }
         whenever(source.mainServiceEvent).thenReturn(events)
         whenever(source.getSelectedSubscriptionId()).thenReturn("")
         whenever(source.getSelectServer()).thenAnswer { selected }
@@ -60,7 +70,7 @@ class MainViewModelAetherAutoConnectTest {
         whenever(source.getSubscriptions()).thenReturn(emptyList())
         whenever(source.getServerGuidList(any())).thenReturn(emptyList())
         whenever(source.decodeServerConfig(eq("a"))).thenAnswer { profile }
-        whenever(quick.refresh(eq("a"), any<Boolean>(), any())).thenReturn(null)
+        whenever(quick.refresh(eq("a"), any<Boolean>(), any<Long>(), any())).thenReturn(null)
         viewModel = makeViewModel()
     }
 
@@ -70,12 +80,13 @@ class MainViewModelAetherAutoConnectTest {
         // instance as the test, rather than an original object copied later by spy().
         return mock<MainViewModel>(
             useConstructor = UseConstructor.withArguments(mock<Application>(), source, preparer, loadFreeConfig, timeoutMillis),
-            defaultAnswer = Answers.CALLS_REAL_METHODS,
-        ).also {
-            doNothing().whenever(it).toastError(any<Int>())
-            doNothing().whenever(it).toastError(any<String>())
-            doNothing().whenever(it).toastSuccess(any<Int>())
-        }
+            defaultAnswer = { invocation ->
+                when (invocation.method.name) {
+                    "toastError", "toastSuccess" -> null
+                    else -> Answers.CALLS_REAL_METHODS.answer(invocation)
+                }
+            },
+        )
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -95,13 +106,77 @@ class MainViewModelAetherAutoConnectTest {
     }
 
     @Test
-    fun `toolbar batch refresh covers all groups clears stale tests and never auto connects`() = runBlocking {
-        whenever(source.getServerGuidList("")).thenReturn(listOf("a", "b"))
-        whenever(quick.refreshAll(any(), any())).thenReturn(QuickAetherProfile.RefreshResult(listOf("a", "b")))
+    fun homeGuideAppearsForExistingInstallAndSavesDismissalOnce(): Unit = runBlocking {
+        val saved = CompletableDeferred<Unit>()
+        whenever(source.markHomeCoachSeen()).thenAnswer {
+            saved.complete(Unit)
+            true
+        }
+
+        withTimeout(5_000) { viewModel.uiState.first { it.showHomeCoach } }
+        viewModel.onAction(MainAction.DismissHomeCoach)
+        viewModel.onAction(MainAction.DismissHomeCoach)
+        withTimeout(5_000) { saved.await() }
+
+        assertFalse(viewModel.uiState.value.showHomeCoach)
+        verify(source, times(1)).markHomeCoachSeen()
+    }
+
+    @Test
+    fun `first run requires a tested route before offering Pro or Free`(): Unit = runBlocking {
+        viewModel.viewModelScope.cancel()
+        val savedRoutes = listOf("h2@192.0.2.1:443")
+        whenever(source.usesHomeSetup()).thenReturn(true)
+        whenever(quick.prepareHomeSetup()).thenReturn(null, savedRoutes)
+
+        viewModel = MainViewModel(mock<Application>(), source, quick)
+        val failed = withTimeout(5_000) { viewModel.uiState.first { it.homeSetup == HomeSetup.RETRY } }
+        assertFalse(failed.canStartConnection)
+        assertFalse(failed.showHomeCoach)
+
+        // The retry button can be tapped as soon as the error is displayed.
+        viewModel.onAction(MainAction.RetryHomeSetup)
+        val choice = withTimeout(5_000) { viewModel.uiState.first { it.homeSetup == HomeSetup.CHOOSE_CONFIG } }
+        assertFalse(choice.canStartConnection)
+        assertFalse(choice.showHomeCoach)
+        verify(source).saveHomeSetupRoutes(savedRoutes)
+    }
+
+    @Test
+    fun `existing free config opens its guide and then enables connect`() = runBlocking {
+        viewModel.viewModelScope.cancel()
+        val group = AppConfig.ANDROMEDA_SUBSCRIPTION_ID
+        whenever(source.usesHomeSetup()).thenReturn(true)
+        whenever(source.getSubscriptions()).thenReturn(listOf(SubscriptionCache(group, SubscriptionItem())))
+        whenever(source.getServerGuidList(group)).thenReturn(listOf("a"))
+        whenever(source.markHomeCoachSeen()).thenReturn(true)
+        whenever(quick.needsKeys("a")).thenReturn(false)
+
+        viewModel = MainViewModel(mock<Application>(), source, quick)
+        val guide = withTimeout(5_000) {
+            viewModel.uiState.first { it.homeSetup == HomeSetup.GUIDE || it.homeSetup == HomeSetup.RETRY }
+        }
+        assertEquals(HomeSetup.GUIDE, guide.homeSetup)
+        assertEquals(group, guide.selectedGroupId)
+        assertEquals("a", guide.locateTarget?.serverGuid)
+        assertTrue(guide.showHomeCoach)
+        assertFalse(guide.canStartConnection)
+        verify(quick, never()).prepareHomeSetup()
+
+        viewModel.onAction(MainAction.DismissHomeCoach)
+        val ready = withTimeout(5_000) { viewModel.uiState.first { it.canStartConnection } }
+        assertFalse(ready.showHomeCoach)
+    }
+
+    @Test
+    fun `toolbar batch refresh covers the selected group clears stale tests and never auto connects`() = runBlocking {
+        whenever(source.getServerGuidList(AppConfig.DEFAULT_SUBSCRIPTION_ID)).thenReturn(listOf("a", "b"))
+        whenever(quick.refreshAll(any(), eq(AetherScanMode.BALANCED), eq(false), any<Long>(), any()))
+            .thenReturn(QuickAetherProfile.RefreshResult(listOf("a", "b")))
         assertFalse(viewModel.uiState.value.refreshingAllEndpoints)
         viewModel.onAction(MainAction.RefreshAllAetherEndpoints)
         awaitIdle()
-        verify(quick).refreshAll(eq(listOf("a", "b")), any())
+        verify(quick).refreshAll(eq(listOf("a", "b")), eq(AetherScanMode.BALANCED), eq(false), any<Long>(), any())
         verify(source).clearAllTestDelayResults(eq(listOf("a", "b")))
         assertFalse(viewModel.uiState.value.refreshingAllEndpoints)
         assertNull(viewModel.uiState.value.aetherConnectionRequest)
@@ -111,12 +186,14 @@ class MainViewModelAetherAutoConnectTest {
 
     @Test
     fun `toolbar refresh errors and cancellation clear progress without reporting success`() = runBlocking {
-        whenever(quick.refreshAll(any(), any())).thenReturn(QuickAetherProfile.RefreshResult(emptyList(), R.string.aether_scan_failed))
+        whenever(quick.refreshAll(any(), eq(AetherScanMode.BALANCED), eq(false), any<Long>(), any()))
+            .thenReturn(QuickAetherProfile.RefreshResult(emptyList(), R.string.aether_scan_failed))
         viewModel.onAction(MainAction.RefreshAllAetherEndpoints)
         awaitIdle()
         verify(viewModel).toastError(eq(R.string.aether_scan_failed))
         verify(source, never()).clearAllTestDelayResults(any())
-        whenever(quick.refreshAll(any(), any())).thenAnswer { throw kotlinx.coroutines.CancellationException("stopped") }
+        whenever(quick.refreshAll(any(), eq(AetherScanMode.BALANCED), eq(false), any<Long>(), any()))
+            .thenAnswer { throw kotlinx.coroutines.CancellationException("stopped") }
         viewModel.onAction(MainAction.RefreshAllAetherEndpoints)
         awaitIdle()
         assertFalse(viewModel.uiState.value.refreshingAllEndpoints)
@@ -139,21 +216,21 @@ class MainViewModelAetherAutoConnectTest {
         assertTrue(viewModel.beginPreparedAetherConnection())
         assertTrue(viewModel.isPreparedAetherConnectionCurrent())
         assertFalse(viewModel.beginPreparedAetherConnection())
-        events.emit(MainServiceEvent.StateRunning)
+        events.emit(MainServiceEvent.StateRunning())
         assertTrue(viewModel.uiState.value.isCreatingAether)
-        events.emit(MainServiceEvent.StateStartSuccess)
+        events.emit(MainServiceEvent.StateStartSuccess())
         awaitIdle()
         assertEquals(MainStatus.Connected, viewModel.uiState.value.status)
         assertFalse(viewModel.uiState.value.rebuildingAether)
         assertNull(viewModel.uiState.value.refreshingAetherGuid)
         assertFalse(viewModel.isPreparedAetherConnectionCurrent())
-        verify(quick).refresh(eq("a"), eq(true), any())
+        verify(quick).refresh(eq("a"), eq(true), any<Long>(), any())
         Unit
     }
 
     @Test
     fun `failed key or scan never requests a connection or changes the selected profile`() = runBlocking {
-        whenever(quick.refresh(eq("a"), eq(true), any())).thenReturn(R.string.aether_scan_failed)
+        whenever(quick.refresh(eq("a"), eq(true), any<Long>(), any())).thenReturn(R.string.aether_scan_failed)
         viewModel.onAction(MainAction.RefreshAetherProfile("a", true))
         awaitIdle()
         assertEquals("old", selected)

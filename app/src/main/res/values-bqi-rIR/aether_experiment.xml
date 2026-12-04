@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_lab_experiment_hint">فیلد خالی از پیش‌تنظیم استفاده می‌کند. اندازهٔ انتقال را با {bytes} مشخص کنید. سقف پینگ صفر یعنی بدون محدودیت.</string>
+    <string name="aether_lab_test_source">مقصد تست سرعت</string>
+    <string name="aether_lab_test_default">پیش‌فرض برنامه</string>
+    <string name="aether_lab_source_https">ورکر HTTPS</string>
+    <string name="aether_lab_source_http">ورکر HTTP</string>
+    <string name="aether_lab_source_cloudflare">کلادفلر</string>
+    <string name="aether_lab_download_url">آدرس دلخواه دانلود</string>
+    <string name="aether_lab_upload_url">آدرس دلخواه آپلود</string>
+    <string name="aether_lab_ping_url">آدرس دلخواه پینگ</string>
+    <string name="aether_lab_test_mask">JSON فاینال مسک تست (خالی یعنی خاموش)</string>
+    <string name="aether_lab_test_queue">صف تست اندپوینت</string>
+    <string name="aether_lab_queue_serial">ترتیبی</string>
+    <string name="aether_lab_queue_history">اول مسیرهای شناخته‌شده</string>
+    <string name="aether_lab_queue_prefetch">مسیرهای شناخته‌شده و اسکن هم‌زمان</string>
+    <string name="aether_lab_test_invalid">تنظیم آزمایشی نامعتبر است.</string>
+    <string name="aether_lab_history_count">حداکثر مسیرهای شناخته‌شده (۰ تا ۵)</string>
+    <string name="aether_lab_refill_count">تعداد در هر نوبت اسکن تکمیلی (۱ تا ۱۰)</string>
+    <string name="aether_lab_reset">بازنشانی تنظیمات آزمایشی</string>
+</resources>

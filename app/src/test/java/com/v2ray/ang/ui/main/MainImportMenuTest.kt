@@ -10,7 +10,6 @@ class MainImportMenuTest {
         val expected = listOf(
             ServerMenuAction.ShareQRCode,
             ServerMenuAction.ShareClipboard,
-            ServerMenuAction.ShareFullContent,
         )
         assertEquals(expected, serverMenuActions(isComplexProfile = false, includeManagementActions = false))
     }
@@ -24,9 +23,9 @@ class MainImportMenuTest {
     }
 
     @Test
-    fun complexShareMenuContainsOnlyFullContent() {
+    fun complexShareMenuHasNoSupportedActions() {
         assertEquals(
-            listOf(ServerMenuAction.ShareFullContent),
+            emptyList<ServerMenuAction>(),
             serverMenuActions(isComplexProfile = true, includeManagementActions = false),
         )
     }
@@ -34,7 +33,6 @@ class MainImportMenuTest {
     @Test
     fun complexMoreMenuRetainsManagementActions() {
         val expected = listOf(
-            ServerMenuAction.ShareFullContent,
             ServerMenuAction.Edit,
             ServerMenuAction.Delete,
         )

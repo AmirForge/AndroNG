@@ -101,6 +101,32 @@ object AetherIdentityManager {
 
     fun workDir(context: Context): File = File(context.filesDir, WORK_DIR)
 
+    internal fun refreshSlot(context: Context, index: Int): File = File(context.filesDir, "aether-refresh-$index")
+
+    internal fun speedTestSlot(context: Context): File = File(context.filesDir, "aether-speed-test")
+
+    internal fun isRefreshSlot(context: Context, directory: File?): Boolean =
+        directory == refreshSlot(context, 0) || directory == refreshSlot(context, 1) || directory == speedTestSlot(context)
+
+    internal suspend fun ensureRefreshKeys(context: Context, kind: AetherKeyKind, directory: File): Boolean =
+        renewal.withLock {
+            require(isRefreshSlot(context, directory))
+            val files = filesOf(kind)
+            if (withContext(Dispatchers.IO) { isComplete(directory, files) }) return@withLock true
+            val settings = AetherKeysSettings(kind = kind)
+            AetherCoreManager.runUntil(
+                context = context,
+                arguments = AetherCoreManager.withInfoLines(AetherKeys.arguments(settings)),
+                exit = settings.exit,
+                source = "aether-scheduled-keys",
+                timeoutMs = RENEW_TIMEOUT_MS,
+                onOutput = {},
+                match = { line -> line.takeIf(::isRegistered) },
+                keysDir = directory,
+            )
+            withContext(Dispatchers.IO) { isComplete(directory, files) }
+        }
+
     private fun renewalDir(context: Context): File = File(context.filesDir, RENEWAL_DIR)
 
     suspend fun status(context: Context, protocol: AetherProtocol): AetherIdentityStatus =
@@ -133,9 +159,22 @@ object AetherIdentityManager {
         val workDir = workDir(context)
         val renewalDir = renewalDir(context)
         val files = filesOf(kind)
-        if (!renew(workDir, renewalDir, files) { register(context, arguments, exit, renewalDir, onOutput) }) return@withLock null
+        withContext(Dispatchers.IO) { settle(context) }
+        val standardRegistration = exit.node.isNullOrBlank() &&
+            (exit.finalMask.isNullOrBlank() || exit.finalMask == AppConfig.AETHER_DEFAULT_FINAL_MASK)
+        val primaryExit = if (standardRegistration) exit.copy(finalMask = null) else exit
+        val registered = renew(workDir, renewalDir, files) {
+            register(context, arguments, primaryExit, renewalDir, onOutput)
+        }
+        if (!registered) {
+            if (!standardRegistration) return@withLock null
+            val fallbackExit = exit.copy(finalMask = AppConfig.AETHER_DEFAULT_FINAL_MASK)
+            if (!renew(workDir, renewalDir, files) {
+                    register(context, arguments, fallbackExit, renewalDir, onOutput)
+                }) return@withLock null
+        }
         withContext(Dispatchers.IO) {
-            if (!settle(workDir, renewalDir)) {
+            if (!settle(context)) {
                 LogUtil.w(AppConfig.TAG, "AetherIdentity: the new keys are ready but not all in place yet; the next core start moves the rest")
             }
             keys(workDir, files)
@@ -143,7 +182,40 @@ object AetherIdentityManager {
     }
 
     /** [settleIn] the app's files folder; whatever reads the keys calls it first. */
-    fun settle(context: Context): Boolean = settleIn(context.filesDir)
+    fun settle(context: Context): Boolean {
+        if (!settleIn(context.filesDir)) return false
+        syncKeyBackup(workDir(context), File(context.noBackupFilesDir, "aether-identity-backup"))
+        return true
+    }
+
+    internal fun syncKeyBackup(workDir: File, backupDir: File) {
+        for (name in KEY_FILES) {
+            val primary = File(workDir, name)
+            val backup = File(backupDir, name)
+            try {
+                val current = primary.takeIf(File::isFile)?.readText()?.takeIf { parse(it) != null }
+                val saved = backup.takeIf(File::isFile)?.readText()?.takeIf { parse(it) != null }
+                when {
+                    current != null && current != saved -> writeBackupAtomically(backup, current)
+                    current == null && saved != null && read(primary) == null -> writeBackupAtomically(primary, saved)
+                }
+            } catch (_: IOException) {
+                // Backup failures must not block an otherwise usable identity.
+            }
+        }
+    }
+
+    private fun writeBackupAtomically(target: File, content: String) {
+        val directory = requireNotNull(target.parentFile)
+        directory.mkdirs()
+        val staging = Files.createTempFile(directory.toPath(), ".warp-", ".tmp").toFile()
+        try {
+            staging.writeText(content)
+            moveOver(staging, target)
+        } finally {
+            staging.delete()
+        }
+    }
 
     /**
      * Removes [PREVIOUS_DIR] from [filesDir], the app's files folder, with the keys an interrupted
@@ -172,7 +244,7 @@ object AetherIdentityManager {
         onOutput: (String) -> Unit,
     ): Boolean = AetherCoreManager.runUntil(
         context = context,
-        arguments = AetherCoreManager.withInfoLines(arguments),
+        arguments = AetherCoreManager.withInfoLines(AetherCoreManager.withoutFragment(arguments)),
         exit = exit,
         timeoutMs = if (AetherCoreManager.reachesWarpThroughCarrier(arguments)) RENEW_THROUGH_CARRIER_TIMEOUT_MS else RENEW_TIMEOUT_MS,
         source = SOURCE,

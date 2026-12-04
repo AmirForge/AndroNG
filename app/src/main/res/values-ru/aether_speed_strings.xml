@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_speed_title">Проверка скорости узлов</string>
+    <string name="aether_speed_download_kb">Объём скачивания (кБ)</string>
+    <string name="aether_speed_upload_kb">Объём отправки (кБ, 0 — выкл.)</string>
+    <string name="aether_speed_timeout">Тайм-аут (секунды)</string>
+    <string name="aether_speed_improvement" formatted="false">Минимальный прирост скорости (%)</string>
+    <string name="aether_speed_invalid">Введите целое число не меньше %1$d.</string>
+    <string name="aether_speed_save_failed">Не удалось сохранить параметры проверки скорости.</string>
+    <string name="aether_speed_count_hint">Используется выбранное выше число узлов. Текущее подключение продолжает работать.</string>
+    <string name="aether_speed_running">Проверка узлов…</string>
+    <string name="aether_speed_run">Найти узлы и проверить скорость</string>
+    <string name="aether_speed_no_results">Узлы не найдены. Проверьте профиль и повторите попытку.</string>
+    <string name="aether_speed_unavailable">—</string>
+    <string name="aether_speed_ms">%1$d мс</string>
+    <string name="aether_speed_mbps">%1$.2f Мбит/с</string>
+    <string name="aether_speed_metrics">Пинг %1$s · Скачивание %2$s · Отправка %3$s</string>
+    <string name="aether_speed_use_endpoint">Выбрать узел</string>
+    <string name="aether_speed_tunnel_unavailable">Тестовый туннель не успел запуститься.</string>
+    <string name="aether_speed_no_sample">Получено недостаточно данных для измерения скорости.</string>
+    <string name="aether_speed_ping_limit">Максимальный пинг (мс)</string>
+    <string name="aether_speed_first_byte">Тайм-аут первого байта (секунды, 0 — выкл.)</string>
+    <string name="aether_speed_over_ping_limit">Выше допустимого пинга</string>
+    <string name="aether_speed_cycle_timeout">Тайм-аут цикла (секунды)</string>
+    <string name="aether_speed_initial_scan">Первичное сканирование</string>
+    <string name="aether_speed_secondary_scan">Вторичное сканирование</string>
+    <string name="aether_speed_ironclad">Ironclad</string>
+    <string name="aether_speed_super_turbo">Супер Турбо</string>
+    <string name="aether_speed_connect_timeout">Тайм-аут подключения (секунды)</string>
+    <string name="aether_speed_connect_ms">Подключение за %1$d мс</string>
+    <string name="aether_speed_points">%1$d баллов</string>
+    <string name="aether_active_endpoint">Активная точка подключения · %1$s</string>
+    <string name="aether_radar_debug_pick_time">Выбрать время обновления</string>
+    <string name="aether_radar_debug_time_too_soon">Выберите время не раньше чем через 15 секунд.</string>
+    <string name="aether_card_route_switched">Выбран более быстрый маршрут</string>
+    <string name="aether_card_route_kept">Текущий маршрут сохранён</string>
+</resources>

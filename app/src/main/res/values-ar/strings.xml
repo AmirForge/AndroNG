@@ -283,6 +283,8 @@
 
     <string name="title_pref_socks_port">منفذ البروكسي المحلي</string>
     <string name="title_pref_aether_listen_port">منفذ الاستماع لـ Aether</string>
+    <string name="title_pref_aether_fast_connect">اتصال Aether السريع</string>
+    <string name="summary_pref_aether_fast_connect">عند فحص Turbo لبدء MASQUE عبر HTTP/2، يستخدم أول نفق تم التحقق منه لتمرير بياناتك.</string>
     <string name="title_pref_enable_local_proxy">تفعيل الوكيل المحلي</string>
     <string name="summary_pref_enable_local_proxy">عند التعطيل، لن يتوفر وكيل SOCKS، ولذلك لن تتمكن تحديثات الاشتراك والإجراءات المشابهة من استخدام الوكيل</string>
     <string name="title_pref_socks_enable_udp" translatable="false">SOCKS5 UDP</string>
@@ -597,7 +599,8 @@
     <string name="subscription_update_progress">جارٍ اختبار %2$s: %1$s</string>
     <string name="tasker_blurb_start">تشغيل %1$s</string>
     <string name="tasker_blurb_stop">إيقاف %1$s</string>
-    <string name="connection_test_empty_message">لا تتوفر تفاصيل</string>
+    <string name="connection_test_empty_message">لم تستجب خوادم الاختبار</string>
+    <string name="connection_test_ping_unavailable">متصل · تعذّر قياس زمن الاستجابة</string>
     <string name="value_unknown">غير معروف</string>
     <string name="aether_lab_protocol">البروتوكول</string>
     <string name="aether_lab_transport">الناقل</string>
@@ -605,6 +608,18 @@
     <string name="aether_lab_scan_mode">وضع الفحص</string>
     <string name="aether_lab_obfuscation">التمويه</string>
     <string name="aether_lab_ip_version">إصدار IP</string>
+    <string name="aether_scan_ipv6_only">IPv6 فقط</string>
+    <string name="aether_radar_ipv6_speed_warning">تجنّب هذا الخيار إذا كانت تطبيقات مثل إنستغرام بطيئة أو ينقطع اتصالها.</string>
+    <string name="aether_radar_fast">سوبر توربو</string>
+    <string name="aether_radar_ranked">متحقق منه</string>
+    <string name="aether_radar_auto_refresh">تحديث المسار تلقائيًا</string>
+    <string name="aether_radar_interval">%1$d دقيقة</string>
+    <string name="aether_radar_next_refresh">التحديث التالي %1$s</string>
+    <string name="aether_radar_title">فحص نقاط الاتصال</string>
+    <string name="aether_radar_fast_description">يبحث عن مسار ويختبره في مدة تصل إلى %1$d ثانية.</string>
+    <string name="aether_radar_interval_less">تقليل المدة 15 دقيقة</string>
+    <string name="aether_radar_interval_more">زيادة المدة 15 دقيقة</string>
+    <string name="aether_radar_ipv6_help">استخدم هذا الخيار على جهاز وشبكة يدعمان IPv6. مع بيانات الجوال، قد تحتاج إلى تمكين IPv6 في إعدادات APN.</string>
     <string name="aether_lab_exit_final_mask">JSON خام لحقل finalMask في exit-node، بالتنسيق: { FinalMaskObject }</string>
     <string name="aether_exit_node_freedom">freedom (الافتراضي)</string>
     <string name="label_numbered">%1$s (%2$d)</string>
@@ -759,7 +774,7 @@
     <string name="title_aether_core">نواة Aether</string>
     <string name="summary_aether_core">عميل WARP من CluvexStudio مضمّن بموجب رخصة AGPL-3.0. انقر لفتح الشيفرة المصدرية.</string>
     <string-array name="aether_scan_entries">
-        <item>توربو</item>
+        <item>سوبر توربو</item>
         <item>متوازن</item>
         <item>شامل</item>
         <item>مُتحقَّق منه</item>
@@ -879,4 +894,38 @@
     <string name="aether_build_configs">إنشاء إعدادات تجريبية</string>
     <string name="aether_build_choose_out_rule">اختر إعداد OutRule</string>
     <string name="aether_build_no_out_rules">استورد إعداد خروج مدعوم أولاً.</string>
+    <string name="home_pro_info">معلومات Pro</string>
+    <string name="home_pro_code">رمز Pro</string>
+    <string name="home_connected">متصل</string>
+    <string name="home_pro_download">التنزيل</string>
+    <string name="home_pro_upload">الرفع</string>
+    <string name="home_import_clipboard">لصق التكوين</string>
+    <plurals name="home_pro_days_left">
+        <item quantity="one">تبقى يوم واحد (%d)</item>
+        <item quantity="other">تبقى %d يومًا</item>
+    </plurals>
+    <string name="home_pro_scheduled_list_update">موعد تحديث القائمة</string>
+    <string name="home_pro_next_route_refresh">تحديث المسار التالي</string>
+    <string name="sub_update_hourly">تحديث تلقائي كل ساعة</string>
+    <string name="subscription_expired_header">منتهي</string>
+    <string name="home_coach_step">%1$d من ٣</string>
+    <string name="home_coach_radar_title">هل أصبحت إعداداتك بطيئة؟</string>
+    <string name="home_coach_radar_body">اضغط على الرادار أعلى الشاشة للعثور على اتصالات أفضل لكل الإعدادات في هذه القائمة.</string>
+    <string name="home_coach_turbo_body">عندما تكون مستعجلاً وتريد اتصالاً سريعاً.</string>
+    <string name="home_coach_verified_body">يختبر التطبيق المسارات المتاحة على اتصالك بالإنترنت.</string>
+    <string name="home_coach_auto_body">دع التطبيق يجد أفضل مسار تلقائياً. اختر كل ١٥ دقيقة للبدء.</string>
+    <string name="home_coach_refresh_title">هل هذا الاتصال وحده بطيء؟</string>
+    <string name="home_coach_refresh_body">اضغط على السهم الدائري بجانب الاسم للعثور على اتصال أفضل لهذا الإعداد.</string>
+    <string name="home_coach_bolt_title">هل تواجه مشكلة على شبكة جديدة؟</string>
+    <string name="home_coach_bolt_body">اضغط على رمز البرق بجانب الإعداد. يعيد التطبيق إعداد الاتصال ويختار أفضل مسار يجده.</string>
+    <string name="home_coach_open">فتح الفحص</string>
+    <string name="home_coach_next">التالي</string>
+    <string name="home_coach_skip">تخطي الدليل</string>
+    <string name="home_coach_done">تم</string>
+    <string name="notification_route_refresh">تحديث المسار الآن</string>
+    <string name="notification_route_refresh_busy">جارٍ تحديث المسار…</string>
+    <string name="home_setup_preparing">جارٍ تجهيز التطبيق…</string>
+    <string name="home_setup_failed">تعذّر التجهيز. تحقّق من اتصال الإنترنت وحاول مجددًا.</string>
+    <string name="home_setup_retry">إعادة المحاولة</string>
+    <string name="home_setup_choose">اختر إعدادات الاتصال</string>
 </resources>

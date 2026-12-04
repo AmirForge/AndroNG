@@ -1,12 +1,51 @@
 package com.v2ray.ang.core
 
 import com.v2ray.ang.dto.AetherEndpoint
+import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.enums.AetherIpVersion
 import com.v2ray.ang.enums.AetherProtocol
+import com.v2ray.ang.enums.EConfigType
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
 class AetherScannerTest {
+    @Test
+    fun `scanner only publishes candidates from the selected family`() = kotlinx.coroutines.test.runTest {
+        val template = ProfileItem.create(EConfigType.AETHER).copy(aetherProtocol = "masque", aetherScanNetwork = "tcp")
+        for (ipv6Only in listOf(false, true)) {
+            val profile = AetherRouteRefresh.forEndpointScan(template, ipv6Only)
+            val result = AetherScanner.collectTransportCandidates(profile, {}, {}, candidateLimit = 2, emptyScanLimit = 1) { _, output, _ ->
+                output("candidate ok 192.0.2.1:443 rtt=10ms")
+                output("candidate ok [2001:db8::1]:443 rtt=10ms")
+                null
+            }
+            val expected = if (ipv6Only) "h2@[2001:db8::1]:443" else "h2@192.0.2.1:443"
+            assertEquals(listOf(expected), result?.candidates)
+        }
+    }
+
+    @Test
+    fun `saving a scanned IPv4 endpoint updates a previously IPv6 only profile`() {
+        val result = AetherScanResult(AetherEndpoint("192.0.2.1", 443))
+        assertEquals(AetherIpVersion.V4, AetherScanner.familyAfterScan(AetherIpVersion.V6, result))
+        assertEquals(AetherIpVersion.DUAL, AetherScanner.familyAfterScan(AetherIpVersion.DUAL, result))
+    }
+
+    @Test
+    fun refillCountsOnlyPreviouslyUntestedRoutes() = kotlinx.coroutines.test.runTest {
+        val profile = com.v2ray.ang.dto.entities.ProfileItem.create(com.v2ray.ang.enums.EConfigType.AETHER)
+            .copy(aetherProtocol = "masque", aetherScanNetwork = "tcp")
+        val result = AetherScanner.collectTransportCandidates(
+            profile, {}, {}, candidateLimit = 1, excluded = setOf("h2@192.0.2.1:443"),
+        ) { _, output, _ ->
+            output("candidate ok 192.0.2.1:443 rtt=10ms")
+            output("candidate ok 192.0.2.2:443 rtt=10ms")
+            AetherScanResult(AetherEndpoint("192.0.2.1", 443))
+        }
+        assertEquals(listOf("h2@192.0.2.2:443"), result?.candidates)
+    }
+
     @org.junit.jupiter.api.Test
     fun partialPoolIsPublishedWhenTheCallerDeadlineCancelsBothTransports() = kotlinx.coroutines.test.runTest {
         val profile = com.v2ray.ang.dto.entities.ProfileItem.create(com.v2ray.ang.enums.EConfigType.AETHER).copy(

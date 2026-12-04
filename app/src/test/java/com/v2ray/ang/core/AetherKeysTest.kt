@@ -1,5 +1,6 @@
 package com.v2ray.ang.core
 
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppResources
 import com.v2ray.ang.enums.AetherFingerprint
 import com.v2ray.ang.enums.AetherKeyKind
@@ -430,8 +431,7 @@ class AetherKeysTest {
                 "--enable-grease-sigalgs --enable-ech-grease",
             AetherKeys.builtCommand(AetherKeysSettings())
         )
-        // A plain exit-node.
-        assertEquals(AetherExit(), AetherKeysSettings().exit)
+        assertEquals(AetherExit(AppConfig.AETHER_DEFAULT_FINAL_MASK), AetherKeysSettings().exit)
     }
 
     @Test

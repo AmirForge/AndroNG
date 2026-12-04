@@ -283,6 +283,8 @@
 
     <string name="title_pref_socks_port">پورت پروکسی محلی</string>
     <string name="title_pref_aether_listen_port">پورت شنود Aether</string>
+    <string name="title_pref_aether_fast_connect">اتصال سریع Aether</string>
+    <string name="summary_pref_aether_fast_connect">در اسکن توربوی MASQUE روی HTTP/2، از اولین تونلی که اتصالش تأیید شده برای ترافیک استفاده می‌کند.</string>
     <string name="title_pref_enable_local_proxy">فعال‌سازی پروکسی محلی</string>
     <string name="summary_pref_enable_local_proxy">اگر غیرفعال باشد، هیچ پروکسی SOCKS در دسترس نخواهد بود و کارهایی مثل آپدیت اشتراک‌ها نمی‌توانند از پروکسی استفاده کنند.</string>
     <string name="title_pref_socks_enable_udp" translatable="false">SOCKS5 UDP</string>
@@ -589,7 +591,8 @@
     <string name="subscription_update_progress">در حال آزمایش %2$s: %1$s</string>
     <string name="tasker_blurb_start">شروع %1$s</string>
     <string name="tasker_blurb_stop">توقف %1$s</string>
-    <string name="connection_test_empty_message">جزئیاتی در دسترس نیست</string>
+    <string name="connection_test_empty_message">سرورهای تست پاسخ ندادند</string>
+    <string name="connection_test_ping_unavailable">متصل · پینگ در دسترس نیست</string>
     <string name="value_unknown">ناشناخته</string>
     <string name="aether_lab_protocol">پروتکل</string>
     <string name="aether_lab_transport">حامل</string>
@@ -597,6 +600,18 @@
     <string name="aether_lab_scan_mode">حالت اسکن</string>
     <string name="aether_lab_obfuscation">مبهم‌سازی</string>
     <string name="aether_lab_ip_version">نسخه IP</string>
+    <string name="aether_scan_ipv6_only">فقط IPv6</string>
+    <string name="aether_radar_ipv6_speed_warning">اگر در برنامه‌هایی مثل اینستاگرام کندی یا اختلال داشتین، از این گزینه استفاده نکنید!</string>
+    <string name="aether_radar_fast">سوپر توربو</string>
+    <string name="aether_radar_ranked">تضمینی</string>
+    <string name="aether_radar_auto_refresh">تازه‌سازی خودکار</string>
+    <string name="aether_radar_interval">%1$d دقیقه</string>
+    <string name="aether_radar_next_refresh">تازه‌سازی بعدی %1$s</string>
+    <string name="aether_radar_title">اسکن اندپوینت</string>
+    <string name="aether_radar_fast_description">تا %1$d ثانیه برای پیدا کردن و تست مسیر.</string>
+    <string name="aether_radar_interval_less">۱۵ دقیقه کمتر</string>
+    <string name="aether_radar_interval_more">۱۵ دقیقه بیشتر</string>
+    <string name="aether_radar_ipv6_help">این گزینه برای دستگاه‌ها و شبکه‌هایی است که IPv6 دارند. روی دیتای موبایل، ممکن است لازم باشد IPv6 در تنظیمات APN فعال باشد.</string>
     <string name="aether_lab_exit_final_mask">JSON خام finalMask برای exit-node، قالب: { FinalMaskObject }</string>
     <string name="aether_exit_node_freedom">freedom (پیش‌فرض)</string>
     <string name="label_numbered">%1$s (%2$d)</string>
@@ -751,7 +766,7 @@
     <string name="title_aether_core">هسته Aether</string>
     <string name="summary_aether_core">کلاینت WARP ساخته CluvexStudio که با مجوز AGPL-3.0 همراه برنامه است. برای دیدن کد منبع ضربه بزنید.</string>
     <string-array name="aether_scan_entries">
-        <item>توربو</item>
+        <item>سوپر توربو</item>
         <item>متعادل</item>
         <item>دقیق</item>
         <item>تأییدشده</item>
@@ -874,7 +889,9 @@
     <string name="usage_remaining">حجم باقی‌مانده</string>
     <string name="usage_daily">روزانه</string>
     <string name="usage_hourly">ساعتی</string>
-    <string name="sub_update_every_five_hours">به‌روزرسانی خودکار هر ۵ ساعت</string>
+    <string name="home_pro_scheduled_list_update">زمان برنامه‌ریزی‌شدهٔ به‌روزرسانی لیست</string>
+    <string name="home_pro_next_route_refresh">تازه‌سازی بعدی مسیر</string>
+    <string name="sub_update_hourly">به‌روزرسانی خودکار هر ساعت</string>
     <string name="usage_collecting">در حال ثبت سابقهٔ مصرف</string>
     <string name="usage_wait_hourly">میله‌های ساعتی بعد از ثبت دو ساعت پیاپی ظاهر می‌شوند.</string>
     <string name="usage_wait_daily">میله‌های روزانه بعد از ثبت دو روز پیاپی ظاهر می‌شوند.</string>
@@ -888,4 +905,34 @@
     <string name="aether_build_choose_out_rule">کانفیگ OutRule را انتخاب کن</string>
     <string name="aether_build_no_out_rules">ابتدا یک کانفیگ خروجی قابل پشتیبانی وارد کن.</string>
     <string name="drawer_tutorials">آموزش‌ها</string>
+    <string name="home_pro_info">اطلاعات پرو</string>
+    <string name="home_pro_code">کد پرو</string>
+    <string name="home_connected">متصل</string>
+    <string name="home_pro_download">دانلود</string>
+    <string name="home_pro_upload">آپلود</string>
+    <string name="home_import_clipboard">ورود از کلیپ‌بورد</string>
+    <plurals name="home_pro_days_left">
+        <item quantity="one">%d روز باقی‌مانده</item>
+        <item quantity="other">%d روز باقی‌مانده</item>
+    </plurals>
+    <string name="home_coach_step">%1$d از ۳</string>
+    <string name="home_coach_radar_title">کانفیگات کند شدن؟</string>
+    <string name="home_coach_radar_body">روی رادار بالای صفحه بزن تا برنامه برای همهٔ کانفیگات اتصال‌های قوی پیدا کنه.</string>
+    <string name="home_coach_turbo_body">برای وقتی که عجله داری و یه اتصال سریع می‌خوای.</string>
+    <string name="home_coach_verified_body">برنامه امتحان می‌کنه که روی اینترنتت چه مسیرهایی بازه.</string>
+    <string name="home_coach_auto_body">به برنامه بسپار خودکار بهترین مسیر رو پیدا کنه. پیشنهاد برای شروع، هر ۱۵ دقیقه رو انتخاب کن.</string>
+    <string name="home_coach_refresh_title">فقط همین اتصال کنده؟</string>
+    <string name="home_coach_refresh_body">روی فلش گرد کنار اسمش بزن تا برنامه برای همین کانفیگ اتصال بهتری پیدا کنه.</string>
+    <string name="home_coach_bolt_title">روی اپراتور جدید خوب وصل نشدی؟</string>
+    <string name="home_coach_bolt_body">روی صاعقه کنار کانفیگ بزن. برنامه همین اتصال رو از نو آماده می‌کنه و از بین راه‌هایی که پیدا کرده، بهترین رو انتخاب می‌کنه.</string>
+    <string name="home_coach_open">باز کردن اسکن</string>
+    <string name="home_coach_next">بعدی</string>
+    <string name="home_coach_skip">رد کردن راهنما</string>
+    <string name="home_coach_done">تمام</string>
+    <string name="notification_route_refresh">تازه‌سازی فوری مسیر</string>
+    <string name="notification_route_refresh_busy">در حال تازه‌سازی مسیر…</string>
+    <string name="home_setup_preparing">در حال آماده‌سازی برنامه…</string>
+    <string name="home_setup_failed">آماده‌سازی انجام نشد. اینترنت رو بررسی کنید و دوباره تلاش کنید.</string>
+    <string name="home_setup_retry">تلاش دوباره</string>
+    <string name="home_setup_choose">کانفیگ‌هاتون رو انتخاب کنید</string>
 </resources>

@@ -32,7 +32,7 @@ data class AetherKeysSettings(
     val echDomain: String = AppConfig.AETHER_ECH_DOMAIN,
     val fingerprint: AetherFingerprint = AetherFingerprint.CHROME,
     val exitNode: String = "",
-    val finalMask: String = "",
+    val finalMask: String = AppConfig.AETHER_DEFAULT_FINAL_MASK,
     val dialMode: String = "",
     val command: String = "",
 ) {

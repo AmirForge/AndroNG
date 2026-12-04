@@ -12,6 +12,7 @@ import com.tencent.mmkv.MMKV
 import com.tencent.mmkv.MMKVHandler
 import com.tencent.mmkv.MMKVLogLevel
 import com.tencent.mmkv.MMKVRecoverStrategic
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.DEFAULT_SUBSCRIPTION_ID
 import com.v2ray.ang.AppConfig.PREF_IS_BOOTED
 import com.v2ray.ang.AppConfig.PREF_ROUTING_RULESET
@@ -275,7 +276,7 @@ object MmkvManager {
         if (json.isNullOrBlank()) {
             return null
         }
-        return JsonUtil.fromJsonSafe(json, ProfileItem::class.java)
+        return JsonUtil.fromJsonSafe(json, ProfileItem::class.java)?.let(ManagedSubscriptionUpdate::applyAetherDefaults)
     }
 
 
@@ -391,7 +392,14 @@ object MmkvManager {
         val obsolete = current.filterNot(target::contains)
         if (obsolete.isEmpty()) return@withProfileIndexLock true
         val selected = getSelectServer()
-        val replacement = if (selected in obsolete) target.firstOrNull() else selected
+        val replacement = if (selected in obsolete) {
+            val candidates = target.mapNotNull { guid -> decodeServerConfig(guid)?.let { guid to it } }.toMap()
+            ProfileReplacement.findSelectedReplacement(
+                profiles = candidates,
+                currentSelection = selected,
+                selectedProfile = selected?.let(::decodeServerConfig),
+            ) ?: target.firstOrNull()
+        } else selected
         if (!persistServerList(target, group)) return@withProfileIndexLock false
         if (replacement != selected) {
             val saved = if (replacement == null) { mainStorage.remove(KEY_SELECTED_SERVER); true }
@@ -1129,6 +1137,34 @@ object MmkvManager {
      */
     fun encodeSettings(key: String, value: String?): Boolean {
         return settingsStorage.encode(key, value)
+    }
+
+    internal fun migrateMuxDefaults(): Boolean = synchronized(settingsStorage) {
+        val migrationKey = "mux_defaults_8_4_reject_migrated"
+        settingsStorage.lock()
+        try {
+            if (settingsStorage.decodeBool(migrationKey, false)) {
+                return@synchronized true
+            }
+            settingsStorage.encode(AppConfig.PREF_MUX_CONCURRENCY, "8") &&
+                settingsStorage.encode(AppConfig.PREF_MUX_XUDP_CONCURRENCY, AppConfig.DEFAULT_MUX_XUDP_CONCURRENCY) &&
+                settingsStorage.encode(AppConfig.PREF_MUX_XUDP_QUIC, "reject") &&
+                settingsStorage.encode(AppConfig.PREF_MUX_ENABLED, AppConfig.DEFAULT_MUX_ENABLED) &&
+                settingsStorage.encode(migrationKey, true)
+        } finally {
+            settingsStorage.unlock()
+        }
+    }
+
+    internal fun updateSettingsString(key: String, update: (String?) -> String): Boolean = synchronized(settingsStorage) {
+        settingsStorage.lock()
+        try {
+            val previous = settingsStorage.decodeString(key)
+            val next = update(previous)
+            next == previous || settingsStorage.encode(key, next)
+        } finally {
+            settingsStorage.unlock()
+        }
     }
 
     /**

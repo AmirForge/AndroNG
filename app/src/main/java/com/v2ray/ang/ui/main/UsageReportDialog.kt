@@ -406,15 +406,19 @@ private fun UsageBars(report: SubscriptionUsageReport, hourly: Boolean, modifier
                     }
                 }
                 if (windows.size > 1) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(
-                            enabled = pager.canScrollBackward,
-                            onClick = { scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) } },
-                        ) { Text(stringResource(R.string.usage_earlier)) }
-                        TextButton(
-                            enabled = pager.canScrollForward,
-                            onClick = { scope.launch { pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(windows.lastIndex)) } },
-                        ) { Text(stringResource(R.string.usage_later)) }
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                enabled = pager.canScrollBackward,
+                                onClick = { scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) } },
+                                modifier = Modifier.weight(1f),
+                            ) { Text(stringResource(R.string.usage_earlier)) }
+                            OutlinedButton(
+                                enabled = pager.canScrollForward,
+                                onClick = { scope.launch { pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(windows.lastIndex)) } },
+                                modifier = Modifier.weight(1f),
+                            ) { Text(stringResource(R.string.usage_later)) }
+                        }
                     }
                 }
             }

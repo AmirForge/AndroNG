@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_speed_title">Son nöqtənin sürət testi</string>
+    <string name="aether_speed_download_kb">Endirmə həcmi (kB)</string>
+    <string name="aether_speed_upload_kb">Yükləmə həcmi (kB, 0 = söndür)</string>
+    <string name="aether_speed_timeout">Vaxt limiti (saniyə)</string>
+    <string name="aether_speed_improvement" formatted="false">Minimum sürət artımı (%)</string>
+    <string name="aether_speed_invalid">%1$d və ya daha böyük tam ədəd daxil edin.</string>
+    <string name="aether_speed_save_failed">Sürət testi ayarları saxlanmadı.</string>
+    <string name="aether_speed_count_hint">Yuxarıda seçilmiş son nöqtə sayı istifadə olunur. Cari bağlantı aktiv qalır.</string>
+    <string name="aether_speed_running">Son nöqtələr yoxlanır…</string>
+    <string name="aether_speed_run">Axtar və sürəti yoxla</string>
+    <string name="aether_speed_no_results">Son nöqtə tapılmadı. Profili yoxlayıb yenidən cəhd edin.</string>
+    <string name="aether_speed_unavailable">—</string>
+    <string name="aether_speed_ms">%1$d ms</string>
+    <string name="aether_speed_mbps">%1$.2f Mbit/s</string>
+    <string name="aether_speed_metrics">Pinq %1$s · Endirmə %2$s · Yükləmə %3$s</string>
+    <string name="aether_speed_use_endpoint">Son nöqtəni seç</string>
+    <string name="aether_speed_tunnel_unavailable">Sınaq tuneli hazır olmadı.</string>
+    <string name="aether_speed_no_sample">Endirmə sürətini ölçmək üçün kifayət qədər məlumat alınmadı.</string>
+    <string name="aether_speed_ping_limit">Maksimum pinq (ms)</string>
+    <string name="aether_speed_first_byte">İlk bayt üçün vaxt limiti (saniyə, 0 = söndür)</string>
+    <string name="aether_speed_over_ping_limit">Pinq limitindən yüksək</string>
+    <string name="aether_speed_cycle_timeout">Dövrün vaxt limiti (saniyə)</string>
+    <string name="aether_speed_initial_scan">İlkin axtarış</string>
+    <string name="aether_speed_secondary_scan">İkinci axtarış</string>
+    <string name="aether_speed_ironclad">Ironclad</string>
+    <string name="aether_speed_super_turbo">Super Turbo</string>
+    <string name="aether_speed_connect_timeout">Bağlantı vaxt limiti (saniyə)</string>
+    <string name="aether_speed_connect_ms">Bağlantı vaxtı %1$d ms</string>
+    <string name="aether_speed_points">%1$d xal</string>
+    <string name="aether_active_endpoint">Aktiv son nöqtə · %1$s</string>
+    <string name="aether_radar_debug_pick_time">Yeniləmə vaxtını seç</string>
+    <string name="aether_radar_debug_time_too_soon">Ən azı 15 saniyə sonranı seçin.</string>
+    <string name="aether_card_route_switched">Daha sürətli marşrut aktivdir</string>
+    <string name="aether_card_route_kept">Cari marşrut saxlanıldı</string>
+</resources>

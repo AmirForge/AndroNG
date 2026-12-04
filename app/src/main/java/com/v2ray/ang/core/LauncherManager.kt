@@ -63,6 +63,13 @@ object LauncherManager {
         MessageHelper.sendMsg2Service(context, AppConfig.MSG_STATE_STOP, "")
     }
 
+    internal suspend fun awaitStopDispatch(context: Context) =
+        kotlinx.coroutines.suspendCancellableCoroutine<Unit> { continuation ->
+            MessageHelper.sendMsg2ServiceForResult(context, AppConfig.MSG_STATE_STOP, "") {
+                if (continuation.isActive) continuation.resumeWith(Result.success(Unit))
+            }
+        }
+
     /** Restarts the active daemon without starting a stopped service. */
     fun restartService(context: Context) {
         MessageHelper.sendMsg2Service(context, AppConfig.MSG_STATE_RESTART, "")

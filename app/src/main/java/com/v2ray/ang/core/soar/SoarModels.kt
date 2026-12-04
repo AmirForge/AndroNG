@@ -107,7 +107,7 @@ object SoarImport {
         val bytes = runCatching { Base64.getUrlDecoder().decode(payload) }
             .getOrElse { Base64.getDecoder().decode(payload) }
         val root = JsonParser.parseString(String(bytes, Charsets.UTF_8)).asJsonObject
-        require(root["schema"].asString == "whitedns.profile" && (root["version"]?.asInt ?: 1) == 1)
+        require(root["schema"].asString.endsWith(".profile") && (root["version"]?.asInt ?: 1) == 1)
         val p = root.getAsJsonObject("profile")
         val s = p.getAsJsonObject("server")
         val settings = p.getAsJsonObject("soarSettings")?.let {

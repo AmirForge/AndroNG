@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_speed_title">Kiểm tra tốc độ điểm cuối</string>
+    <string name="aether_speed_download_kb">Dung lượng tải xuống (kB)</string>
+    <string name="aether_speed_upload_kb">Dung lượng tải lên (kB, 0 để tắt)</string>
+    <string name="aether_speed_timeout">Thời gian chờ (giây)</string>
+    <string name="aether_speed_improvement" formatted="false">Mức tăng tốc độ tối thiểu (%)</string>
+    <string name="aether_speed_invalid">Nhập số nguyên từ %1$d trở lên.</string>
+    <string name="aether_speed_save_failed">Không lưu được cài đặt kiểm tra tốc độ.</string>
+    <string name="aether_speed_count_hint">Sử dụng số điểm cuối đã chọn ở trên. Kết nối hiện tại vẫn hoạt động.</string>
+    <string name="aether_speed_running">Đang kiểm tra các điểm cuối…</string>
+    <string name="aether_speed_run">Quét và kiểm tra tốc độ</string>
+    <string name="aether_speed_no_results">Không tìm thấy điểm cuối. Hãy kiểm tra cấu hình và thử lại.</string>
+    <string name="aether_speed_unavailable">—</string>
+    <string name="aether_speed_ms">%1$d ms</string>
+    <string name="aether_speed_mbps">%1$.2f Mbps</string>
+    <string name="aether_speed_metrics">Độ trễ %1$s · Tải xuống %2$s · Tải lên %3$s</string>
+    <string name="aether_speed_use_endpoint">Chọn điểm cuối</string>
+    <string name="aether_speed_tunnel_unavailable">Đường hầm thử nghiệm chưa sẵn sàng.</string>
+    <string name="aether_speed_no_sample">Không đủ dữ liệu để đo tốc độ tải xuống.</string>
+    <string name="aether_speed_ping_limit">Độ trễ tối đa (ms)</string>
+    <string name="aether_speed_first_byte">Thời gian chờ byte đầu (giây, 0 để tắt)</string>
+    <string name="aether_speed_over_ping_limit">Vượt giới hạn độ trễ</string>
+    <string name="aether_speed_cycle_timeout">Thời gian chờ chu kỳ (giây)</string>
+    <string name="aether_speed_initial_scan">Quét lần đầu</string>
+    <string name="aether_speed_secondary_scan">Quét bổ sung</string>
+    <string name="aether_speed_ironclad">Ironclad</string>
+    <string name="aether_speed_super_turbo">Super Turbo</string>
+    <string name="aether_speed_connect_timeout">Thời gian chờ kết nối (giây)</string>
+    <string name="aether_speed_connect_ms">Kết nối sau %1$d ms</string>
+    <string name="aether_speed_points">%1$d điểm</string>
+    <string name="aether_active_endpoint">Điểm cuối đang dùng · %1$s</string>
+    <string name="aether_radar_debug_pick_time">Chọn giờ làm mới</string>
+    <string name="aether_radar_debug_time_too_soon">Chọn thời điểm cách hiện tại ít nhất 15 giây.</string>
+    <string name="aether_card_route_switched">Đã chuyển sang tuyến nhanh hơn</string>
+    <string name="aether_card_route_kept">Đã giữ tuyến hiện tại</string>
+</resources>

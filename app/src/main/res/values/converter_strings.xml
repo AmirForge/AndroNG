@@ -2,7 +2,7 @@
     <string name="dns_free_unavailable">Free DNS profiles are unavailable right now.</string>
     <string name="pro_network_error">Could not reach the subscription panel. Check your internet connection.</string>
     <string name="andro_header_update">Update</string>
-    <string name="subscription_expired_header">Subscription expired</string>
+    <string name="subscription_expired_header">Expired</string>
     <string name="legacy_mtu_parallel_hint">More parallel MTU tests can make the first connection faster, but may put pressure on the phone.</string>
     <string name="config_converter">Protocol Lab</string>
     <string name="converter_description">Try each protocol in this lab to find the ones that work on your connection. Pick a successful protocol and a source to create a my star subscription.</string>

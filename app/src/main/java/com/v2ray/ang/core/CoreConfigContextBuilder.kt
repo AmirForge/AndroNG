@@ -33,7 +33,7 @@ object CoreConfigContextBuilder {
      * fallback of a group that is the profile stays, which its balancer names.
      */
     fun build(context: Context, guid: String, routingTargets: Boolean = true): CoreConfigContext? {
-        val config = MmkvManager.decodeServerConfig(guid) ?: return null
+        val config = MmkvManager.decodeServerConfig(guid)?.let(ManagedConnectionPolicy::effectiveProfile) ?: return null
 
         // CUSTOM: return immediately — CoreConfigManager handles this path on its own.
         if (config.configType == EConfigType.CUSTOM) {

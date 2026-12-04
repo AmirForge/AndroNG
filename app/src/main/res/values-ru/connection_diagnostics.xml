@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connection_diagnostics_title">Сеть и маршрут</string>
+    <string name="connection_diagnostics_network">Прямая сеть</string>
+    <string name="connection_diagnostics_unknown_network">Неизвестная сеть</string>
+    <string name="connection_diagnostics_route">Маршрут</string>
+    <string name="connection_diagnostics_saved">Сохранённый маршрут</string>
+    <string name="connection_diagnostics_standard">Обычный маршрут</string>
+    <string name="connection_diagnostics_fallback">Обычный маршрут · запасной</string>
+    <string name="connection_diagnostics_pending">Проверка трафика через туннель…</string>
+    <string name="connection_diagnostics_verified">Трафик прошёл через туннель</string>
+    <string name="connection_diagnostics_verified_with_time">Трафик прошёл через туннель · %1$d мс</string>
+    <string name="connection_diagnostics_failed">Проверка трафика через туннель не удалась</string>
+    <string name="connection_diagnostics_network_and_asn">%1$s · AS%2$d</string>
+    <string name="connection_diagnostics_asn">AS%1$d</string>
+</resources>

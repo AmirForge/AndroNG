@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_lab_experiment_hint">تستخدم الحقول الفارغة الإعداد المسبق. استخدم {bytes} لحجم النقل. الصفر يلغي حد زمن الاستجابة.</string>
+    <string name="aether_lab_test_source">مصدر اختبار السرعة</string>
+    <string name="aether_lab_test_default">افتراضي التطبيق</string>
+    <string name="aether_lab_source_https">Worker HTTPS</string>
+    <string name="aether_lab_source_http">Worker HTTP</string>
+    <string name="aether_lab_source_cloudflare">Cloudflare</string>
+    <string name="aether_lab_download_url">رابط التنزيل المخصص</string>
+    <string name="aether_lab_upload_url">رابط الرفع المخصص</string>
+    <string name="aether_lab_ping_url">رابط اختبار الاستجابة</string>
+    <string name="aether_lab_test_mask">JSON لـ Final Mask (فارغ يعني إيقاف)</string>
+    <string name="aether_lab_test_queue">قائمة انتظار اختبار نقاط النهاية</string>
+    <string name="aether_lab_queue_serial">متسلسل</string>
+    <string name="aether_lab_queue_history">المسارات المعروفة أولاً</string>
+    <string name="aether_lab_queue_prefetch">المسارات المعروفة والفحص المسبق</string>
+    <string name="aether_lab_test_invalid">إعداد تجريبي غير صالح.</string>
+    <string name="aether_lab_history_count">أقصى عدد للمسارات المعروفة (0–5)</string>
+    <string name="aether_lab_refill_count">حجم دفعة الفحص الإضافية (1–10)</string>
+    <string name="aether_lab_reset">إعادة ضبط الإعدادات التجريبية</string>
+</resources>

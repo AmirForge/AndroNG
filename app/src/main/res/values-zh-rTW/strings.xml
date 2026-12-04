@@ -283,6 +283,8 @@
 
     <string name="title_pref_socks_port">本機代理埠</string>
     <string name="title_pref_aether_listen_port">Aether 監聽連接埠</string>
+    <string name="title_pref_aether_fast_connect">Aether 快速連線</string>
+    <string name="summary_pref_aether_fast_connect">透過 Turbo 掃描啟動 MASQUE/HTTP2 時，使用第一個驗證成功的通道傳輸流量。</string>
     <string name="title_pref_enable_local_proxy">啟用本機代理</string>
     <string name="summary_pref_enable_local_proxy">停用時不會提供 SOCKS 代理，因此訂閱更新等操作無法使用代理。</string>
     <string name="title_pref_socks_enable_udp" translatable="false">SOCKS5 UDP</string>
@@ -587,7 +589,8 @@
     <string name="subscription_update_progress">正在測試 %2$s：%1$s</string>
     <string name="tasker_blurb_start">啟動 %1$s</string>
     <string name="tasker_blurb_stop">停止 %1$s</string>
-    <string name="connection_test_empty_message">沒有詳細資訊</string>
+    <string name="connection_test_empty_message">測試伺服器未回應</string>
+    <string name="connection_test_ping_unavailable">已連線 · 無法測量延遲</string>
     <string name="value_unknown">未知</string>
     <string name="aether_lab_protocol">協定</string>
     <string name="aether_lab_transport">傳輸</string>
@@ -595,6 +598,18 @@
     <string name="aether_lab_scan_mode">掃描模式</string>
     <string name="aether_lab_obfuscation">混淆</string>
     <string name="aether_lab_ip_version">IP 版本</string>
+    <string name="aether_scan_ipv6_only">僅 IPv6</string>
+    <string name="aether_radar_ipv6_speed_warning">如果 Instagram 等應用程式載入緩慢或經常斷線，請勿使用此選項。</string>
+    <string name="aether_radar_fast">超級極速</string>
+    <string name="aether_radar_ranked">已驗證</string>
+    <string name="aether_radar_auto_refresh">自動重新整理線路</string>
+    <string name="aether_radar_interval">%1$d 分鐘</string>
+    <string name="aether_radar_next_refresh">下次重新整理 %1$s</string>
+    <string name="aether_radar_title">端點掃描</string>
+    <string name="aether_radar_fast_description">最多用 %1$d 秒尋找並測試路線。</string>
+    <string name="aether_radar_interval_less">縮短間隔 15 分鐘</string>
+    <string name="aether_radar_interval_more">延長間隔 15 分鐘</string>
+    <string name="aether_radar_ipv6_help">僅在支援 IPv6 的裝置與網路上使用。使用行動數據時，可能需要在 APN 設定中啟用 IPv6。</string>
     <string name="aether_lab_exit_final_mask">exit-node 的 finalMask 原始 JSON，格式：{ FinalMaskObject }</string>
     <string name="aether_exit_node_freedom">freedom（預設）</string>
     <string name="label_numbered">%1$s（%2$d）</string>
@@ -749,7 +764,7 @@
     <string name="title_aether_core">Aether 核心</string>
     <string name="summary_aether_core">由 CluvexStudio 開發的 WARP 用戶端，以 AGPL-3.0 授權隨應用程式散佈。點按以檢視原始碼。</string>
     <string-array name="aether_scan_entries">
-        <item>極速</item>
+        <item>超級極速</item>
         <item>均衡</item>
         <item>全面</item>
         <item>已驗證</item>
@@ -869,4 +884,38 @@
     <string name="aether_build_configs">建立測試設定</string>
     <string name="aether_build_choose_out_rule">選擇 OutRule 設定</string>
     <string name="aether_build_no_out_rules">請先匯入支援的出口設定。</string>
+    <string name="home_pro_info">專業版資訊</string>
+    <string name="home_pro_code">專業版兌換碼</string>
+    <string name="home_connected">已連線</string>
+    <string name="home_pro_download">下載</string>
+    <string name="home_pro_upload">上傳</string>
+    <string name="home_import_clipboard">貼上設定</string>
+    <plurals name="home_pro_days_left">
+        <item quantity="one">%d 天剩餘</item>
+        <item quantity="other">剩餘 %d 天</item>
+    </plurals>
+    <string name="home_pro_scheduled_list_update">清單排定更新時間</string>
+    <string name="home_pro_next_route_refresh">下次重新整理路由</string>
+    <string name="sub_update_hourly">每小時自動更新</string>
+    <string name="subscription_expired_header">已到期</string>
+    <string name="home_coach_step">第 %1$d 步，共 3 步</string>
+    <string name="home_coach_radar_title">設定變慢了？</string>
+    <string name="home_coach_radar_body">點選上方的雷達，為這個清單中的所有設定尋找更好的連線。</string>
+    <string name="home_coach_turbo_body">趕時間、想快速找到連線時使用。</string>
+    <string name="home_coach_verified_body">應用程式會檢查哪些路徑在你的網路上可用。</string>
+    <string name="home_coach_auto_body">讓應用程式自動尋找最佳路徑。建議從每 15 分鐘開始。</string>
+    <string name="home_coach_refresh_title">只有這個連線慢？</string>
+    <string name="home_coach_refresh_body">點選名稱旁的圓形箭頭，為這個設定尋找更好的連線。</string>
+    <string name="home_coach_bolt_title">換了網路後連不上？</string>
+    <string name="home_coach_bolt_body">點選設定旁的閃電。應用程式會重新建立連線，並選擇找到的最佳路徑。</string>
+    <string name="home_coach_open">開啟掃描</string>
+    <string name="home_coach_next">下一步</string>
+    <string name="home_coach_skip">略過指南</string>
+    <string name="home_coach_done">完成</string>
+    <string name="notification_route_refresh">立即重新整理線路</string>
+    <string name="notification_route_refresh_busy">正在重新整理線路…</string>
+    <string name="home_setup_preparing">正在準備應用程式…</string>
+    <string name="home_setup_failed">準備失敗。請檢查網路連線後再試。</string>
+    <string name="home_setup_retry">再試一次</string>
+    <string name="home_setup_choose">選擇設定檔</string>
 </resources>

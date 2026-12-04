@@ -55,6 +55,28 @@ class AetherIdentityManagerTest {
     }
 
     @Test
+    fun missingOrCorruptKeysAreRestoredFromPrivateBackup() {
+        val name = AetherIdentityManager.filesOf(AetherProtocol.MASQUE).single()
+        val work = workDir(name to keyFile("original-key"))
+        val backup = newFolder("backup")
+        val key = File(work, name)
+        AetherIdentityManager.syncKeyBackup(work, backup)
+
+        assertTrue(key.delete())
+        AetherIdentityManager.syncKeyBackup(work, backup)
+        assertEquals(keyFile("original-key"), key.readText())
+        key.writeText("corrupt")
+        AetherIdentityManager.syncKeyBackup(work, backup)
+        assertEquals(keyFile("original-key"), key.readText())
+
+        key.writeText(keyFile("renewed-key"))
+        AetherIdentityManager.syncKeyBackup(work, backup)
+        assertTrue(key.delete())
+        AetherIdentityManager.syncKeyBackup(work, backup)
+        assertEquals(keyFile("renewed-key"), key.readText())
+    }
+
+    @Test
     fun aFileWithoutADeviceIsNotAKey() {
         assertNull(AetherIdentityManager.parse("ipv4 = \"172.16.0.2\""))
         assertNull(AetherIdentityManager.parse("device_id = \"\""))

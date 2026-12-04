@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.activity.viewModels
 import androidx.annotation.ArrayRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,11 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -42,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
@@ -55,11 +53,14 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.v2ray.ang.R
+import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.core.AetherCore
 import com.v2ray.ang.core.AetherScanner
 import com.v2ray.ang.core.AetherExit
 import com.v2ray.ang.core.AetherScanResult
+import com.v2ray.ang.core.AetherSpeedSettings
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.enums.AetherIpVersion
 import com.v2ray.ang.enums.AetherProtocol
 import com.v2ray.ang.enums.AetherScanNetwork
 import com.v2ray.ang.enums.AetherTransport
@@ -72,8 +73,11 @@ import com.v2ray.ang.ui.compose.CollapsiblePreferenceGroupHeader
 import com.v2ray.ang.ui.compose.FormDropdownField
 import com.v2ray.ang.ui.compose.FormTextField
 import com.v2ray.ang.ui.compose.SettingsSwitchItem
+import com.v2ray.ang.ui.compose.SettingsEditItem
 import com.v2ray.ang.ui.compose.verticalScrollbar
 import com.v2ray.ang.util.Utils
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class ServerAetherActivity : BaseServerActivity() {
@@ -90,12 +94,20 @@ class ServerAetherActivity : BaseServerActivity() {
         }
     }
 
+    private val activeEndpoint = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // A session can start or stop while this screen is away, e.g. from the notification.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 viewModel.refreshSession()
+                if (editGuid.isNotEmpty()) {
+                    while (isActive) {
+                        activeEndpoint.value = MessageHelper.queryAetherActiveEndpoint(applicationContext, editGuid)
+                        delay(3_000L)
+                    }
+                }
             }
         }
     }
@@ -109,16 +121,36 @@ class ServerAetherActivity : BaseServerActivity() {
         }
         val isCoreAvailable by viewModel.isCoreAvailable.collectAsStateWithLifecycle()
         val scanState by viewModel.scanState.collectAsStateWithLifecycle()
+        val liveEndpoint by activeEndpoint.collectAsStateWithLifecycle()
         val scanEndpoints by viewModel.scanEndpoints.collectAsStateWithLifecycle()
         val log by viewModel.log.collectAsStateWithLifecycle()
+        val speedTest by viewModel.speedTest.collectAsStateWithLifecycle()
         val listenPort by viewModel.listenPort.collectAsStateWithLifecycle()
         val keysCheck by viewModel.keysCheck.collectAsStateWithLifecycle()
         val exitNodes by viewModel.exitNodes.collectAsStateWithLifecycle()
         // Folded away unless one of its settings holds a value, so a profile that set one shows it at once.
         var showOther by rememberSaveable { mutableStateOf(uiState.hasOtherAetherSettings) }
         val isScanning = scanState == AetherScanState.Scanning
-        val isBusy = isScanning
+        val isBusy = isScanning || speedTest.running
         val protocol = AetherProtocol.fromString(uiState.aetherProtocol)
+        var endpointEdited by rememberSaveable { mutableStateOf(false) }
+        val visibleRoute = liveEndpoint?.let(AetherScanner::decode)?.takeIf {
+            !endpointEdited && protocol == AetherProtocol.fromString(initialConfig.aetherProtocol) &&
+                AetherTransport.fromString(uiState.aetherTransport) == AetherTransport.fromString(initialConfig.aetherTransport)
+        }
+        fun beginEndpointEdit() {
+            if (visibleRoute != null) {
+                if (protocol.twoHops) {
+                    uiState.aetherWiwOuter = visibleRoute.endpoint.toString()
+                    visibleRoute.innerHop?.let { uiState.aetherWiwInner = it.toString() }
+                } else {
+                    uiState.address = visibleRoute.endpoint.host
+                    uiState.port = visibleRoute.endpoint.port.toString()
+                }
+                uiState.aetherEndpoints = emptyList()
+            }
+            endpointEdited = true
+        }
         val usesHttp2 = protocol.overMasque &&
             AetherTransport.fromString(uiState.aetherTransport) == AetherTransport.HTTP2
 
@@ -129,6 +161,7 @@ class ServerAetherActivity : BaseServerActivity() {
         LaunchedEffect(scanState) {
             when (val state = scanState) {
                 is AetherScanState.Found -> {
+                    endpointEdited = true
                     applyScanResult(uiState, state.result)
                     toastSuccess(R.string.aether_scan_success)
                     viewModel.onScanHandled()
@@ -173,6 +206,14 @@ class ServerAetherActivity : BaseServerActivity() {
             title = serverConfigType.toString(),
             onSaveClick = { requestSave(uiState, listenPort) }
         ) {
+            liveEndpoint?.let { endpoint ->
+                Text(
+                    stringResource(R.string.aether_active_endpoint, androidx.core.text.BidiFormatter.getInstance().unicodeWrap(endpoint)),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             // The WARP keys are shared by every Aether profile and got on a page of their own, with settings of its own.
             // A scan holds the exit a run of that page dials out through, so the page opens once it has ended.
             OutlinedButton(
@@ -325,14 +366,20 @@ class ServerAetherActivity : BaseServerActivity() {
             if (protocol.twoHops) {
                 FormTextField(
                     stringResource(R.string.aether_lab_wiw_outer),
-                    uiState.aetherWiwOuter,
-                    { uiState.aetherWiwOuter = it },
+                    visibleRoute?.endpoint?.toString() ?: uiState.aetherWiwOuter,
+                    {
+                        beginEndpointEdit()
+                        uiState.aetherWiwOuter = it
+                    },
                     placeholder = stringResource(R.string.aether_hint_endpoint)
                 )
                 FormTextField(
                     stringResource(R.string.aether_lab_wiw_inner),
-                    uiState.aetherWiwInner,
-                    { uiState.aetherWiwInner = it },
+                    visibleRoute?.innerHop?.toString() ?: uiState.aetherWiwInner,
+                    {
+                        beginEndpointEdit()
+                        uiState.aetherWiwInner = it
+                    },
                     // No scan looks for the WireGuard endpoint inside the MASQUE tunnel; blank, it is the one WARP assigns.
                     placeholder = stringResource(
                         if (protocol == AetherProtocol.WG_OVER_MASQUE) R.string.aether_hint_gool_peer else R.string.aether_hint_endpoint
@@ -341,14 +388,20 @@ class ServerAetherActivity : BaseServerActivity() {
             } else {
                 FormTextField(
                     stringResource(R.string.server_lab_address),
-                    uiState.address,
-                    { uiState.address = it },
+                    visibleRoute?.endpoint?.host ?: uiState.address,
+                    {
+                        beginEndpointEdit()
+                        uiState.address = it
+                    },
                     placeholder = stringResource(R.string.aether_hint_endpoint)
                 )
                 FormTextField(
                     stringResource(R.string.server_lab_port),
-                    uiState.port,
-                    { uiState.port = it },
+                    visibleRoute?.endpoint?.port?.toString() ?: uiState.port,
+                    {
+                        beginEndpointEdit()
+                        uiState.port = it
+                    },
                     keyboardType = KeyboardType.Number
                 )
             }
@@ -397,27 +450,6 @@ class ServerAetherActivity : BaseServerActivity() {
                 options = (1..50).map(Int::toString),
                 enabled = !isBusy,
                 onValueChange = { uiState.aetherEndpointCount = it.toIntOrNull()?.coerceIn(1, 50) ?: 1 },
-            )
-            var smartHelp by rememberSaveable { mutableStateOf(false) }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.weight(1f).toggleable(value = uiState.aetherSmartSelection, enabled = !isBusy,
-                        role = Role.Checkbox, onValueChange = { uiState.aetherSmartSelection = it }).padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = uiState.aetherSmartSelection, onCheckedChange = null, enabled = !isBusy)
-                    Text(stringResource(R.string.aether_smart_selection), style = MaterialTheme.typography.bodyLarge)
-                }
-                IconButton(onClick = { smartHelp = true }) {
-                    Icon(painterResource(R.drawable.ic_help_outline_24dp), contentDescription = stringResource(R.string.aether_smart_help_title),
-                        modifier = Modifier.size(17.dp), tint = MaterialTheme.colorScheme.primary)
-                }
-            }
-            if (smartHelp) AlertDialog(
-                onDismissRequest = { smartHelp = false },
-                title = { Text(stringResource(R.string.aether_smart_selection)) },
-                text = { Text(stringResource(R.string.aether_smart_help)) },
-                confirmButton = { TextButton(onClick = { smartHelp = false }) { Text(stringResource(android.R.string.ok)) } },
             )
             val scanNetworks = if (protocol.overMasque) AetherScanNetwork.entries else listOf(AetherScanNetwork.UDP)
             val scanNetworkLabels = stringArrayResource(R.array.aether_scan_network_entries)
@@ -493,7 +525,24 @@ class ServerAetherActivity : BaseServerActivity() {
                     Text(stringResource(R.string.aether_action_use_settings))
                 }
             }
-            AetherLogPanel(entries = log)
+            AetherLogPanel(entries = log, onTitleTap = viewModel::onSpeedLogTap)
+            if (speedTest.visible) {
+                val draft = uiState.toProfileItem(initialConfig, listenPort)
+                AetherManualSpeedPanel(
+                    state = speedTest,
+                    enabled = isCoreAvailable && !isScanning,
+                    canSelect = speedTest.profile == draft,
+                    onSetting = viewModel::setSpeedTestSetting,
+                    onRun = { viewModel.runSpeedTest(draft) },
+                    onCancel = viewModel::cancelSpeedTest,
+                    onSelect = { route ->
+                        if (speedTest.profile == uiState.toProfileItem(initialConfig, listenPort)) {
+                            endpointEdited = true
+                            applyScanResult(uiState, route)
+                        }
+                    },
+                )
+            }
         }
 
         // A key the profile, or its scan, needs is missing: get it first on the WARP keys page, or go on, and the core
@@ -589,6 +638,7 @@ class ServerAetherActivity : BaseServerActivity() {
 
     private fun applyScanResult(state: ServerUiState, result: AetherScanResult) {
         result.transport?.let { state.aetherTransport = it.type }
+        state.aetherIpVersion = AetherScanner.familyAfterScan(AetherIpVersion.fromString(state.aetherIpVersion), result).type
         state.aetherEndpoints = result.candidates.ifEmpty { listOf(AetherScanner.encode(result)) }
         if (AetherProtocol.fromString(state.aetherProtocol).twoHops) {
             state.aetherWiwOuter = result.endpoint.toString()
@@ -664,7 +714,11 @@ internal fun ProgressMark() {
 
 /** The log of an Aether page: [entries], newest last, or [emptyText] while there are none, with a button that copies them. */
 @Composable
-internal fun AetherLogPanel(entries: List<AetherLogEntry>, @StringRes emptyText: Int = R.string.aether_log_empty) {
+internal fun AetherLogPanel(
+    entries: List<AetherLogEntry>,
+    @StringRes emptyText: Int = R.string.aether_log_empty,
+    onTitleTap: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
 
@@ -680,7 +734,11 @@ internal fun AetherLogPanel(entries: List<AetherLogEntry>, @StringRes emptyText:
             Text(
                 text = stringResource(R.string.aether_log_title),
                 style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).then(
+                    if (onTitleTap == null) Modifier else Modifier.pointerInput(onTitleTap) {
+                        detectTapGestures(onTap = { onTitleTap() })
+                    }
+                )
             )
             TextButton(
                 onClick = {

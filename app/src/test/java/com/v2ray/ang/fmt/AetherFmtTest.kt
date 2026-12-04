@@ -10,6 +10,7 @@ import com.v2ray.ang.enums.AetherProtocol
 import com.v2ray.ang.enums.AetherScanMode
 import com.v2ray.ang.enums.AetherTransport
 import com.v2ray.ang.enums.EConfigType
+import com.v2ray.ang.handler.ManagedSubscriptionUpdate
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -42,6 +43,23 @@ class AetherFmtTest {
         } finally {
             AetherCoreManager.listenPortSource = source
         }
+    }
+
+    @Test
+    fun managedSubscriptionsFillMissingAetherDefaultsAndKeepExplicitChoices() {
+        val link = "aether://?protocol=masque&transport=h2"
+        val profile = requireNotNull(AetherFmt.parse(link)).copy(subscriptionId = AppConfig.PRO_SUBSCRIPTION_ID)
+        val ready = ManagedSubscriptionUpdate.applyAetherDefaults(profile)
+        assertEquals(true, ready.aetherFragment)
+        assertEquals("96-128", ready.aetherFragmentSize)
+        assertEquals("1-3", ready.aetherFragmentDelay)
+        assertEquals(AppConfig.AETHER_DEFAULT_FINAL_MASK, ready.finalMask)
+
+        val disabled = requireNotNull(AetherFmt.parse("$link&fragment=0"))
+            .copy(subscriptionId = AppConfig.ANDROMEDA_SUBSCRIPTION_ID)
+        assertEquals(false, ManagedSubscriptionUpdate.applyAetherDefaults(disabled).aetherFragment)
+        val edited = ready.copy(aetherFragment = false, finalMask = null)
+        assertEquals(edited, ManagedSubscriptionUpdate.applyAetherDefaults(edited))
     }
 
     @Test
@@ -205,10 +223,10 @@ class AetherFmtTest {
         assertEquals(mask, parsed?.finalMask)
         assertEquals("code-1", parsed?.dialMode)
 
-        val plain = AetherFmt.toUri(profile {})
+        val plain = AetherFmt.toUri(profile { finalMask = null })
         assertFalse(plain.contains("fm="))
         assertFalse(plain.contains("dialMode"))
-        val bare = AetherFmt.parse(link(profile {}))
+        val bare = AetherFmt.parse(link(profile { finalMask = null }))
         assertNull(bare?.finalMask)
         assertNull(bare?.dialMode)
     }
@@ -318,17 +336,17 @@ class AetherFmtTest {
     }
 
     @Test
-    fun theFingerprintRidesWithMasqueAndChromesStaysOutOfALink() {
-        for (fingerprint in listOf("firefox", "semi-python", "go")) {
+    fun theFingerprintRidesWithMasqueAndDefaultsToChrome120() {
+        for (fingerprint in listOf("chrome", "chrome-120", "firefox", "semi-python", "go")) {
             for (transport in AetherTransport.entries) {
                 val text = link(profile { aetherTransport = transport.type; aetherFingerprint = fingerprint })
                 assertTrue(text.contains("fingerprint=$fingerprint"), text)
                 assertEquals(fingerprint, AetherFmt.parse(text)?.aetherFingerprint)
             }
         }
-        val chrome = link(profile { aetherFingerprint = "chrome" })
-        assertFalse(chrome.contains("fingerprint="))
-        assertNull(AetherFmt.parse(chrome)?.aetherFingerprint)
+        val default = link(profile { aetherFingerprint = null })
+        assertTrue(default.contains("fingerprint=chrome-120"), default)
+        assertEquals("chrome-120", AetherFmt.parse(default)?.aetherFingerprint)
         // WireGuard has no TLS handshake of its own to shape.
         assertFalse(link(profile { aetherProtocol = AetherProtocol.WIREGUARD.type; aetherFingerprint = "go" }).contains("fingerprint="))
     }
@@ -869,7 +887,7 @@ class AetherFmtTest {
         assertEquals("balanced", parsed?.aetherScanMode)
         assertEquals("auto", parsed?.aetherObfuscation)
         assertEquals("v4", parsed?.aetherIpVersion)
-        assertEquals(false, parsed?.aetherFragment)
+        assertNull(parsed?.aetherFragment)
     }
 
     @Test

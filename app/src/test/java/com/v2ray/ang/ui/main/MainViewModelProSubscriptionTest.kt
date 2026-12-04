@@ -58,15 +58,22 @@ class MainViewModelProSubscriptionTest {
         whenever(source.mainServiceEvent).thenReturn(MutableSharedFlow())
         whenever(source.getSelectedSubscriptionId()).thenReturn("")
         whenever(source.getSubscriptions()).thenAnswer { if (group) listOf(SubscriptionCache(AppConfig.PRO_SUBSCRIPTION_ID, SubscriptionItem())) else emptyList() }
-        whenever(source.getServerGuidList(any())).thenReturn(emptyList())
+        whenever(source.getServerGuidList(any())).thenAnswer { if (group && imported > 0) listOf("staged") else emptyList() }
+        whenever(quick.verifyProEndpoints(any(), any())).thenReturn(true)
         whenever(source.getSubscriptionItem(eq(AppConfig.PRO_SUBSCRIPTION_ID))).thenAnswer { if (group) SubscriptionItem() else null }
         whenever(source.ensureProSubscription(AppConfig.PRO_SUBSCRIPTION_ID)).thenAnswer { group = true; AppConfig.PRO_SUBSCRIPTION_ID }
         whenever(source.importFreeProfiles(any(), eq(AppConfig.PRO_SUBSCRIPTION_ID))).thenAnswer { imported++; 1 }
         whenever(source.rollbackProImport(eq(AppConfig.PRO_SUBSCRIPTION_ID), any(), any())).thenAnswer { group = false; true }
         whenever(source.commitProImport(eq(AppConfig.PRO_SUBSCRIPTION_ID), any())).thenReturn(true)
-        vm = mock(useConstructor = UseConstructor.withArguments(mock<Application>(), source, quick, suspend { null }, 120000L), defaultAnswer = Answers.CALLS_REAL_METHODS)
-        doNothing().whenever(vm).toast(any<String>())
-        doNothing().whenever(vm).toastError(any<Int>())
+        vm = mock(
+            useConstructor = UseConstructor.withArguments(mock<Application>(), source, quick, suspend { null }, 120000L),
+            defaultAnswer = { invocation ->
+                when (invocation.method.name) {
+                    "toast", "toastError" -> null
+                    else -> Answers.CALLS_REAL_METHODS.answer(invocation)
+                }
+            },
+        )
         vm.proStore = state
         vm.loadProConfigs = { _, _ -> fetched++; ProPayload(content, "test.token", 0) }
     }

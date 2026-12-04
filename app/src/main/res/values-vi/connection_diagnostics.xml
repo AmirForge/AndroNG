@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connection_diagnostics_title">Mạng và tuyến kết nối</string>
+    <string name="connection_diagnostics_network">Mạng trực tiếp</string>
+    <string name="connection_diagnostics_unknown_network">Mạng không xác định</string>
+    <string name="connection_diagnostics_route">Tuyến kết nối</string>
+    <string name="connection_diagnostics_saved">Tuyến đã lưu</string>
+    <string name="connection_diagnostics_standard">Tuyến thông thường</string>
+    <string name="connection_diagnostics_fallback">Tuyến thông thường · dự phòng</string>
+    <string name="connection_diagnostics_pending">Đang kiểm tra lưu lượng qua đường hầm…</string>
+    <string name="connection_diagnostics_verified">Lưu lượng đã đi qua đường hầm</string>
+    <string name="connection_diagnostics_verified_with_time">Lưu lượng đã đi qua đường hầm · %1$d ms</string>
+    <string name="connection_diagnostics_failed">Không thể xác minh lưu lượng qua đường hầm</string>
+    <string name="connection_diagnostics_network_and_asn">%1$s · AS%2$d</string>
+    <string name="connection_diagnostics_asn">AS%1$d</string>
+</resources>

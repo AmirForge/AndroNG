@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_speed_title">Endpoint Speed Test</string>
+    <string name="aether_speed_download_kb">Download size (kB)</string>
+    <string name="aether_speed_upload_kb">Upload size (kB, 0 to disable)</string>
+    <string name="aether_speed_timeout">Timeout (seconds)</string>
+    <string name="aether_speed_improvement" formatted="false">Minimum speed gain (%)</string>
+    <string name="aether_speed_invalid">Enter a whole number of %1$d or more.</string>
+    <string name="aether_speed_save_failed">Could not save speed test settings.</string>
+    <string name="aether_speed_count_hint">Uses the endpoint count selected above. Your current connection stays active.</string>
+    <string name="aether_speed_running">Testing endpoints…</string>
+    <string name="aether_speed_run">Scan and test speed</string>
+    <string name="aether_speed_no_results">The test returned no endpoints. Check the profile and try again.</string>
+    <string name="aether_speed_unavailable">—</string>
+    <string name="aether_speed_ms">%1$d ms</string>
+    <string name="aether_speed_mbps">%1$.2f Mbps</string>
+    <string name="aether_speed_metrics">Ping %1$s · Download %2$s · Upload %3$s</string>
+    <string name="aether_speed_use_endpoint">Select endpoint</string>
+    <string name="aether_speed_tunnel_unavailable">The test tunnel did not become ready.</string>
+    <string name="aether_speed_no_sample">The download returned no usable sample.</string>
+    <string name="aether_speed_ping_limit">Maximum ping (ms)</string>
+    <string name="aether_speed_first_byte">First byte timeout (seconds, 0 to disable)</string>
+    <string name="aether_speed_over_ping_limit">Above the ping limit</string>
+    <string name="aether_speed_cycle_timeout">Cycle timeout (seconds)</string>
+    <string name="aether_speed_initial_scan">Initial scan</string>
+    <string name="aether_speed_secondary_scan">Secondary scan</string>
+    <string name="aether_speed_ironclad">Ironclad</string>
+    <string name="aether_speed_super_turbo">Super Turbo</string>
+    <string name="aether_speed_connect_timeout">Connection timeout (seconds)</string>
+    <string name="aether_speed_connect_ms">Connected in %1$d ms</string>
+    <string name="aether_speed_points">%1$d points</string>
+    <string name="aether_speed_medal" translatable="false">%1$s %2$s</string>
+    <string name="aether_active_endpoint">Active endpoint · %1$s</string>
+    <string name="aether_radar_debug_pick_time">Choose refresh time</string>
+    <string name="aether_radar_debug_time_too_soon">Choose a time at least 15 seconds away.</string>
+    <string name="aether_card_route_switched">Switched to a faster route</string>
+    <string name="aether_card_route_kept">Kept the current route</string>
+</resources>

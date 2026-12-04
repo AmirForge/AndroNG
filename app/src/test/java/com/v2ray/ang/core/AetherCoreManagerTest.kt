@@ -53,6 +53,39 @@ import kotlin.concurrent.thread
 
 class AetherCoreManagerTest {
 
+    @Test
+    fun turboStartupScanKeepsTheTransportAndOtherProfileOptions() {
+        val scan = listOf("--protocol", "masque", "--h2", "--ip", "v6", "--scan", "balanced", "--no-quick-reconnect")
+        val turbo = AetherCoreManager.turboStartupScan(scan)
+        assertEquals(
+            listOf("--protocol", "masque", "--h2", "--ip", "v6", "--no-quick-reconnect", "--scan", "turbo"),
+            turbo,
+        )
+        assertNull(AetherCoreManager.turboStartupScan(scan - "--h2"))
+        assertNull(AetherCoreManager.turboStartupScan(turbo!!))
+    }
+
+    @Test
+    fun turboStartupReadyRouteSurvivesItsDeadline() {
+        val attempt = AetherCoreManager.StartupScan(listOf("--scan", "balanced"))
+        assertTrue(attempt.markReady())
+        assertFalse(attempt.claimTimeout())
+        assertFalse(attempt.shouldRetryAfterExit())
+    }
+
+    @Test
+    fun turboStartupFallsBackAfterTimeoutOrEarlyExit() {
+        val configured = listOf("--scan", "balanced")
+        val timedOut = AetherCoreManager.StartupScan(configured)
+        assertTrue(timedOut.claimTimeout())
+        assertFalse(timedOut.markReady())
+        assertTrue(timedOut.shouldRetryAfterExit())
+        assertEquals(configured, timedOut.retryArguments)
+        val failedEarly = AetherCoreManager.StartupScan(configured)
+        assertTrue(failedEarly.shouldRetryAfterExit())
+        assertFalse(failedEarly.markReady())
+    }
+
     private fun profile(
         protocol: AetherProtocol = AetherProtocol.MASQUE,
         transport: AetherTransport = AetherTransport.HTTP3,

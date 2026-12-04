@@ -469,6 +469,10 @@ enum class AetherFingerprint(
         }
 
     companion object {
+        internal val profileDefault = CHROME_120
+
         fun fromString(type: String?) = entries.find { it.type == type } ?: CHROME
+
+        internal fun forProfile(type: String?) = entries.find { it.type == type } ?: profileDefault
     }
 }

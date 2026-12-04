@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_lab_experiment_hint">Пустые поля используют предустановку. Размер задаётся через {bytes}. Лимит пинга 0 отключает ограничение.</string>
+    <string name="aether_lab_test_source">Источник теста скорости</string>
+    <string name="aether_lab_test_default">По умолчанию</string>
+    <string name="aether_lab_source_https">Worker HTTPS</string>
+    <string name="aether_lab_source_http">Worker HTTP</string>
+    <string name="aether_lab_source_cloudflare">Cloudflare</string>
+    <string name="aether_lab_download_url">URL загрузки</string>
+    <string name="aether_lab_upload_url">URL отправки</string>
+    <string name="aether_lab_ping_url">URL пинга</string>
+    <string name="aether_lab_test_mask">JSON Final Mask для теста (пусто — выкл.)</string>
+    <string name="aether_lab_test_queue">Очередь проверки узлов</string>
+    <string name="aether_lab_queue_serial">Последовательно</string>
+    <string name="aether_lab_queue_history">Сначала известные маршруты</string>
+    <string name="aether_lab_queue_prefetch">Известные маршруты и фоновый поиск</string>
+    <string name="aether_lab_test_invalid">Недопустимая настройка.</string>
+    <string name="aether_lab_history_count">Максимум известных маршрутов (0–5)</string>
+    <string name="aether_lab_refill_count">Размер дополнительной группы (1–10)</string>
+    <string name="aether_lab_reset">Сбросить экспериментальные настройки</string>
+</resources>

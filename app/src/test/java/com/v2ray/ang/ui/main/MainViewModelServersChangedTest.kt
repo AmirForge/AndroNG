@@ -6,6 +6,8 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import com.v2ray.ang.dto.AetherRouteDiagnostics
+import com.v2ray.ang.dto.ConnectedProfile
 import com.v2ray.ang.dto.ConnectionTestResult
 import com.v2ray.ang.dto.RealPingResult
 import com.v2ray.ang.dto.SubscriptionUpdateResult
@@ -126,7 +128,11 @@ class MainViewModelServersChangedTest {
         override fun getConfirmRemove() = false
         override fun getDoubleColumnDisplay() = false
         override fun isGroupAllDisplayEnabled() = showAllGroup
-        override fun getString(resId: Int) = ""
+        override fun getString(resId: Int) = when (resId) {
+            R.string.connection_test_empty_message -> "No response from the test servers"
+            R.string.connection_test_ping_unavailable -> "Connected · Ping unavailable"
+            else -> ""
+        }
         override fun getString(resId: Int, vararg formatArgs: Any) = when (resId) {
             R.string.server_test_delay_value -> "${formatArgs.single()} ms"
             R.string.connection_test_available -> "Connection succeeded in ${formatArgs.single()}"
@@ -151,7 +157,7 @@ class MainViewModelServersChangedTest {
                 readingHeld.complete(Unit)
                 gate.await(5, TimeUnit.SECONDS)
             }
-            return null
+            return if (id == SUB && nextSubscriptionUpdate != null) SubscriptionItem(remarks = "Sub") else null
         }
         /** Shut by a test, the next reading of a list waits on it, holding the group's load lock, see [listReadHeld]. */
         @Volatile
@@ -195,8 +201,9 @@ class MainViewModelServersChangedTest {
         override fun sortByTestResultsForSub(subId: String) = Unit
         override fun getSubsList() = if (freeGroupCreated) listOf(SUB, AppConfig.ANDROMEDA_SUBSCRIPTION_ID) else listOf(SUB)
         override suspend fun importBatchConfig(server: String?, subscriptionId: String, updateUI: Boolean) = 0 to 0
+        var nextSubscriptionUpdate: SubscriptionUpdateResult? = null
         override fun updateConfigViaSubAll() = SubscriptionUpdateResult()
-        override fun updateConfigViaSub(subscriptionCache: SubscriptionCache) = SubscriptionUpdateResult()
+        override fun updateConfigViaSub(subscriptionCache: SubscriptionCache) = nextSubscriptionUpdate ?: SubscriptionUpdateResult()
         override fun shareNonCustomConfigsToClipboard(guids: List<String>) = 0
         override fun share2QRCode(guid: String): Bitmap? = null
         override fun share2Clipboard(guid: String) = false
@@ -275,18 +282,117 @@ class MainViewModelServersChangedTest {
     }
 
     @Test
+    fun listUpdateMarksOnlyTheCommittedProfilesAndClearsThemOnRetry() = runBlocking {
+        val source = FakeSource()
+        val viewModel = spy(MainViewModel(mock<Application>(), source))
+        doNothing().whenever(viewModel).toast(any<String>())
+        viewModel.awaitServers("a", "b")
+        source.nextSubscriptionUpdate = SubscriptionUpdateResult(
+            configCount = 1, successCount = 1, skipCount = 1, updatedGuids = setOf("b"),
+        )
+        viewModel.onAction(MainAction.UpdateGroupSubscription(SUB))
+        withTimeout(5_000) { viewModel.uiState.first { it.endpointRefreshResults == mapOf("b" to true) } }
+        withTimeout(5_000) { viewModel.isLoading.first { !it } }
+
+        source.nextSubscriptionUpdate = SubscriptionUpdateResult(failureCount = 1)
+        viewModel.onAction(MainAction.UpdateGroupSubscription(SUB))
+        withTimeout(5_000) { viewModel.uiState.first { it.endpointRefreshResults.isEmpty() } }
+        withTimeout(5_000) { viewModel.isLoading.first { !it } }
+        assertTrue(viewModel.uiState.value.endpointRefreshResults.isEmpty())
+    }
+
+    @Test
+    fun connectedProfileFollowsTheDaemonAndClearsWhenItStops() = runBlocking {
+        val source = FakeSource()
+        val viewModel = MainViewModel(mock<Application>(), source)
+        viewModel.awaitServers("a", "b")
+        viewModel.updateSelectedGuid("a")
+        val connected = ConnectedProfile("b", "Running profile", SUB, supportsRouteRefresh = true)
+        source.events.send(MainServiceEvent.StateRunning(connected))
+        val running = withTimeout(5_000) { viewModel.uiState.first { it.connectedProfile == connected } }
+        assertEquals("a", running.selectedGuid)
+        assertTrue(running.isRunning)
+        source.events.send(MainServiceEvent.StateStopSuccess)
+        viewModel.awaitStatus(MainStatus.Disconnected)
+        assertNull(viewModel.uiState.value.connectedProfile)
+    }
+
+    @Test
+    fun routeDiagnosticsFollowTheDaemonAndPreserveFailureUntilCleared() = runBlocking<Unit> {
+        val source = FakeSource()
+        val viewModel = MainViewModel(mock<Application>(), source)
+        viewModel.awaitServers("a", "b")
+        assertNull(viewModel.uiState.value.aetherRouteDiagnostics)
+
+        val pending = AetherRouteDiagnostics(asn = 64_500, source = AetherRouteDiagnostics.Source.STORED)
+        source.events.send(MainServiceEvent.RouteDiagnostics(pending))
+        withTimeout(5_000) { viewModel.uiState.first { it.aetherRouteDiagnostics == pending } }
+        source.events.send(MainServiceEvent.StateRunning())
+        viewModel.awaitStatus(MainStatus.Connected)
+
+        val verified = pending.copy(outcome = AetherRouteDiagnostics.Outcome.PASSED, verifiedMillis = 720)
+        source.events.send(MainServiceEvent.RouteDiagnostics(verified))
+        withTimeout(5_000) { viewModel.uiState.first { it.aetherRouteDiagnostics == verified } }
+        source.events.send(MainServiceEvent.StateStopSuccess)
+        viewModel.awaitStatus(MainStatus.Disconnected)
+        assertNull(viewModel.uiState.value.aetherRouteDiagnostics)
+
+        source.events.send(MainServiceEvent.StateRunning())
+        viewModel.awaitStatus(MainStatus.Connected)
+        val failed = pending.copy(source = AetherRouteDiagnostics.Source.FALLBACK, outcome = AetherRouteDiagnostics.Outcome.FAILED)
+        source.events.send(MainServiceEvent.RouteDiagnostics(failed))
+        withTimeout(5_000) { viewModel.uiState.first { it.aetherRouteDiagnostics == failed } }
+        source.events.send(MainServiceEvent.StateStopSuccess)
+        viewModel.awaitStatus(MainStatus.Disconnected)
+        assertEquals(failed, viewModel.uiState.value.aetherRouteDiagnostics)
+
+        source.events.send(MainServiceEvent.RouteDiagnostics(null))
+        withTimeout(5_000) { viewModel.uiState.first { it.aetherRouteDiagnostics == null } }
+    }
+
+    @Test
+    fun scheduledSwitchTestUsesTheExistingTestingStateAndOwnsItsResult() = runBlocking {
+        val source = FakeSource()
+        val viewModel = MainViewModel(mock<Application>(), source)
+        viewModel.awaitServers("a", "b")
+        source.events.send(MainServiceEvent.StateRunning())
+        viewModel.awaitStatus(MainStatus.Connected)
+
+        source.events.send(MainServiceEvent.MeasureDelayStarted("scheduled"))
+        viewModel.awaitStatus(MainStatus.Testing)
+        assertTrue(viewModel.uiState.value.isTesting)
+        assertTrue(source.currentTests.isEmpty())
+
+        val measured = ConnectionTestResult(delayMillis = 120)
+        source.events.send(MainServiceEvent.MeasureDelayResult(measured, "scheduled"))
+        viewModel.awaitStatus(MainStatus.ConnectionTest(measured))
+        assertFalse(viewModel.uiState.value.isTesting)
+
+        viewModel.testCurrentServerRealPing()
+        val manual = source.currentTests.last()
+        source.events.send(MainServiceEvent.MeasureDelayStarted("superseded"))
+        source.events.send(MainServiceEvent.MeasureDelayResult(measured, "superseded"))
+        source.events.send(MainServiceEvent.MeasureDelayCancelled(manual))
+        viewModel.awaitStatus(MainStatus.Connected)
+        assertFalse(viewModel.uiState.value.isTesting)
+    }
+
+    @Test
     fun theCurrentServerTestTakesTheTwoRepliesOfItsOwnRequestOnly() = runBlocking {
         // v2meda: the service answers the delay and then the IP lookup of one request. A cancel before the delay ends the
         // test; a cancelled IP lookup keeps the delay shown; a reply to an older request changes nothing.
         val source = FakeSource()
         val viewModel = MainViewModel(mock<Application>(), source)
         viewModel.awaitServers("a", "b")
-        source.events.send(MainServiceEvent.StateRunning)
+        source.events.send(MainServiceEvent.StateRunning())
         viewModel.awaitStatus(MainStatus.Connected)
 
         viewModel.testCurrentServerRealPing()
         val cancelled = source.currentTests.last()
         assertEquals(MainStatus.Testing, viewModel.uiState.value.status)
+        val requestCount = source.currentTests.size
+        viewModel.testCurrentServerRealPing()
+        assertEquals(requestCount, source.currentTests.size)
         source.events.send(MainServiceEvent.MeasureDelayCancelled(cancelled))
         viewModel.awaitStatus(MainStatus.Connected)
         assertFalse(viewModel.uiState.value.isTesting)
@@ -317,6 +423,15 @@ class MainViewModelServersChangedTest {
         source.events.send(MainServiceEvent.MeasureDelayResult(failed.result, source.currentTests.last()))
         viewModel.awaitStatus(failed)
         assertEquals("Connection test failed: Timeout", viewModel.formatStatus(viewModel.uiState.value.status))
+
+        assertEquals(
+            "Connected · Ping unavailable\n(DE) 203.0.113.7",
+            viewModel.formatStatus(MainStatus.ConnectionTest(located.copy(delayMillis = -1))),
+        )
+        assertEquals(
+            "No response from the test servers",
+            viewModel.formatStatus(MainStatus.ConnectionTest(ConnectionTestResult(delayMillis = -1, errorMessage = "na"))),
+        )
     }
 
     @Test
