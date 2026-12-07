@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_speed_instagram_pass">Kiểm tra CDN Instagram thành công (+1)</string>
+    <string name="aether_speed_instagram_fail">Kiểm tra CDN Instagram thất bại</string>
+    <string name="aether_speed_instagram_skipped">Chưa kiểm tra CDN Instagram</string>
+</resources>

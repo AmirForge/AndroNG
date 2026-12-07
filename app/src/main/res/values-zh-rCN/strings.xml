@@ -261,7 +261,7 @@
 
     <string name="title_pref_vpn_interface_address">VPN 接口地址</string>
 
-    <string name="title_pref_vpn_mtu">VPN MTU (默认 1500)</string>
+    <string name="title_pref_vpn_mtu">VPN MTU (默认 %1$d)</string>
 
 
     <string name="title_pref_domestic_dns">直连 DNS（可选）</string>
@@ -595,6 +595,13 @@
     <string name="aether_lab_protocol">协议</string>
     <string name="aether_lab_transport">传输</string>
     <string name="aether_lab_masque_sni">MASQUE 服务器名 (SNI)</string>
+    <string name="aether_lab_masque_sni_winner">SNI 测试选出的服务器名称</string>
+    <string name="aether_panel_sni">面板 SNI</string>
+    <string name="aether_panel_sni_default">默认值（%1$s）</string>
+    <string name="aether_user_sni">用户 SNI</string>
+    <string name="aether_scan_sni">扫描 SNI</string>
+    <string name="aether_sni_active">端点扫描选出：%1$s</string>
+    <string name="aether_sni_panel_priority">面板已更新 SNI。请编辑此字段或重新扫描以使用自己的设置。</string>
     <string name="aether_lab_scan_mode">扫描模式</string>
     <string name="aether_lab_obfuscation">混淆</string>
     <string name="aether_lab_ip_version">IP 版本</string>
@@ -918,4 +925,6 @@
     <string name="home_setup_failed">准备失败。请检查网络连接后重试。</string>
     <string name="home_setup_retry">重试</string>
     <string name="home_setup_choose">选择配置</string>
+    <string name="aether_sni_scan_failed">SNI 扫描未能验证可用连接</string>
+    <string name="aether_sni_passing">可用的 SNI：%1$s</string>
 </resources>

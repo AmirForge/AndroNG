@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_experiment_title">مقایسهٔ ثبت MASQUE</string>
+    <string name="aether_experiment_hint">هر آزمایش یه دستگاه ثبت ایکنه و کلیدش ره جدا نگه ایداره. نشونی‌ها از پاسخ سرویس ثبت میان.</string>
+    <string name="aether_experiment_warp_plus">WARP+</string>
+    <string name="aether_experiment_license">کلید لایسنس WARP+</string>
+    <string name="aether_experiment_zero_trust">Zero Trust</string>
+    <string name="aether_experiment_team">نوم تیم</string>
+    <string name="aether_experiment_open_login">وا کردن ورود به تیم</string>
+    <string name="aether_experiment_token">توکن ثبت (مقدار بعد از token=)</string>
+    <string name="aether_experiment_register">ثبت و دیدن نشونی‌ها</string>
+    <string name="aether_experiment_running">داره ثبت ایبو…</string>
+    <string name="aether_experiment_failed">ثبت تموم نبو. مشخصات و اینترنت ره چک کنین.</string>
+    <string name="aether_experiment_not_reported">گفته نی</string>
+    <string name="aether_experiment_account">نوع حساب: %1$s</string>
+    <string name="aether_experiment_ipv4">نشونی IPv4: %1$s</string>
+    <string name="aether_experiment_ipv6">نشونی IPv6: %1$s</string>
+    <string name="aether_experiment_ordinary">وارپ معمولی</string>
+    <string name="aether_experiment_scan_identity">حساب برای تست</string>
+    <string name="aether_experiment_scan_reported">نشونی‌های این حساب با کلید MASQUE هونه حساب تست ایبون.</string>
+    <string name="aether_experiment_scan_missing">اول حساب ره تو صفحه گرفتن کلید وارپ ثبت کنین.</string>
+</resources>

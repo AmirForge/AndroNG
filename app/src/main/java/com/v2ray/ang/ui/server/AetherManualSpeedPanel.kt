@@ -17,17 +17,22 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import com.v2ray.ang.R
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.core.AetherScanResult
 import com.v2ray.ang.core.AetherScanner
+import com.v2ray.ang.core.AetherRegistrationMode
 import com.v2ray.ang.core.AetherSpeedSettings
 import com.v2ray.ang.ui.compose.SettingsEditItem
 import com.v2ray.ang.ui.compose.AetherSpeedCycleControls
+import com.v2ray.ang.ui.compose.FormDropdownField
 
 @Composable
 internal fun AetherManualSpeedPanel(
     state: AetherManualSpeedTest,
     enabled: Boolean,
     canSelect: Boolean,
+    showRegistrationModes: Boolean,
+    onRegistration: (AetherRegistrationMode?) -> Unit,
     onSetting: (AetherSpeedSettings.Field, String) -> Unit,
     onRun: () -> Unit,
     onCancel: () -> Unit,
@@ -45,6 +50,22 @@ internal fun AetherManualSpeedPanel(
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
         )
+        if (BuildConfig.DEBUG && showRegistrationModes) {
+            val modes = mapOf(
+                stringResource(R.string.aether_experiment_ordinary) to null,
+                stringResource(R.string.aether_experiment_warp_plus) to AetherRegistrationMode.WARP_PLUS,
+                stringResource(R.string.aether_experiment_zero_trust) to AetherRegistrationMode.ZERO_TRUST,
+            )
+            FormDropdownField(
+                label = stringResource(R.string.aether_experiment_scan_identity),
+                value = modes.entries.first { it.value == state.registrationMode }.key,
+                options = modes.keys.toList(),
+                onValueChange = { onRegistration(modes[it]) },
+                editable = false,
+                enabled = !state.running,
+                supportingText = if (state.registrationMode != null) stringResource(R.string.aether_experiment_scan_reported) else null,
+            )
+        }
         listOf(
             Triple(AetherSpeedSettings.Field.DOWNLOAD, R.string.aether_speed_download_kb, settings.downloadKb),
             Triple(AetherSpeedSettings.Field.UPLOAD, R.string.aether_speed_upload_kb, settings.uploadKb),
@@ -71,7 +92,8 @@ internal fun AetherManualSpeedPanel(
             }
         }
         if (state.profile != null && state.results.isEmpty()) {
-            Text(stringResource(R.string.aether_speed_no_results), Modifier.padding(16.dp))
+            val message = if (state.registrationMissing) R.string.aether_experiment_scan_missing else R.string.aether_speed_no_results
+            Text(stringResource(message), Modifier.padding(16.dp))
         }
         state.results.forEachIndexed { index, result ->
             val id = AetherScanner.encode(result.route)
@@ -96,6 +118,14 @@ internal fun AetherManualSpeedPanel(
                     val download = sample.downloadMbps?.let { stringResource(R.string.aether_speed_mbps, it) } ?: empty
                     val upload = sample.uploadMbps?.let { stringResource(R.string.aether_speed_mbps, it) } ?: empty
                     Text(stringResource(R.string.aether_speed_metrics, ping, download, upload))
+                    if (BuildConfig.DEBUG) {
+                        val instagramStatus = when (sample.instagramPassed) {
+                            true -> R.string.aether_speed_instagram_pass
+                            false -> R.string.aether_speed_instagram_fail
+                            null -> R.string.aether_speed_instagram_skipped
+                        }
+                        Text(stringResource(instagramStatus), style = MaterialTheme.typography.bodySmall)
+                    }
                     if (settings.maxPingMs > 0 && (sample.pingMs ?: 0L) > settings.maxPingMs) {
                         Text(stringResource(R.string.aether_speed_over_ping_limit),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

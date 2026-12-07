@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +56,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.v2ray.ang.R
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.core.AetherCore
+import com.v2ray.ang.core.AetherRouteHistory
 import com.v2ray.ang.core.AetherScanner
 import com.v2ray.ang.core.AetherExit
 import com.v2ray.ang.core.AetherScanResult
@@ -69,6 +71,7 @@ import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastError
 import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.fmt.AetherFmt
+import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.ui.compose.CollapsiblePreferenceGroupHeader
 import com.v2ray.ang.ui.compose.FormDropdownField
 import com.v2ray.ang.ui.compose.FormTextField
@@ -76,9 +79,11 @@ import com.v2ray.ang.ui.compose.SettingsSwitchItem
 import com.v2ray.ang.ui.compose.SettingsEditItem
 import com.v2ray.ang.ui.compose.verticalScrollbar
 import com.v2ray.ang.util.Utils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ServerAetherActivity : BaseServerActivity() {
 
@@ -95,6 +100,8 @@ class ServerAetherActivity : BaseServerActivity() {
     }
 
     private val activeEndpoint = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    private val activeSni = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    private val savedEndpoint = kotlinx.coroutines.flow.MutableStateFlow<AetherScanResult?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -103,8 +110,18 @@ class ServerAetherActivity : BaseServerActivity() {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 viewModel.refreshSession()
                 if (editGuid.isNotEmpty()) {
+                    val opened = withContext(Dispatchers.IO) { MmkvManager.decodeServerConfig(editGuid) }
+                    if (opened != null) launch { viewModel.syncManagedMasqueSni(opened) }
                     while (isActive) {
+                        val profile = withContext(Dispatchers.IO) { MmkvManager.decodeServerConfig(editGuid) }
+                        viewModel.refreshManagedMasqueSni(profile)
+                        savedEndpoint.value = withContext(Dispatchers.IO) {
+                            profile?.let {
+                                AetherRouteHistory.candidateOf(AetherCore.of(it).arguments)
+                            }
+                        }
                         activeEndpoint.value = MessageHelper.queryAetherActiveEndpoint(applicationContext, editGuid)
+                        activeSni.value = MessageHelper.queryAetherActiveEndpoint(applicationContext, editGuid, sni = true)
                         delay(3_000L)
                     }
                 }
@@ -122,19 +139,29 @@ class ServerAetherActivity : BaseServerActivity() {
         val isCoreAvailable by viewModel.isCoreAvailable.collectAsStateWithLifecycle()
         val scanState by viewModel.scanState.collectAsStateWithLifecycle()
         val liveEndpoint by activeEndpoint.collectAsStateWithLifecycle()
+        val storedEndpoint by savedEndpoint.collectAsStateWithLifecycle()
         val scanEndpoints by viewModel.scanEndpoints.collectAsStateWithLifecycle()
         val log by viewModel.log.collectAsStateWithLifecycle()
         val speedTest by viewModel.speedTest.collectAsStateWithLifecycle()
         val listenPort by viewModel.listenPort.collectAsStateWithLifecycle()
         val keysCheck by viewModel.keysCheck.collectAsStateWithLifecycle()
         val exitNodes by viewModel.exitNodes.collectAsStateWithLifecycle()
+        val managedMasqueSni by viewModel.managedMasqueSni.collectAsStateWithLifecycle()
+        val masqueSniScanning by viewModel.masqueSniScanning.collectAsStateWithLifecycle()
+        val masqueSniResult by viewModel.masqueSniResult.collectAsStateWithLifecycle()
+        val passingMasqueSni by viewModel.passingMasqueSni.collectAsStateWithLifecycle()
         // Folded away unless one of its settings holds a value, so a profile that set one shows it at once.
         var showOther by rememberSaveable { mutableStateOf(uiState.hasOtherAetherSettings) }
         val isScanning = scanState == AetherScanState.Scanning
-        val isBusy = isScanning || speedTest.running
+        val isBusy = isScanning || speedTest.running || masqueSniScanning
         val protocol = AetherProtocol.fromString(uiState.aetherProtocol)
         var endpointEdited by rememberSaveable { mutableStateOf(false) }
-        val visibleRoute = liveEndpoint?.let(AetherScanner::decode)?.takeIf {
+        var useCustomSniList by rememberSaveable { mutableStateOf(false) }
+        var customSniList by rememberSaveable { mutableStateOf("") }
+        val customSniNames = remember(customSniList) {
+            com.v2ray.ang.core.ManagedConnectionPolicy.parseMasqueSniList(customSniList)
+        }
+        val visibleRoute = (liveEndpoint?.let(AetherScanner::decode) ?: storedEndpoint)?.takeIf {
             !endpointEdited && protocol == AetherProtocol.fromString(initialConfig.aetherProtocol) &&
                 AetherTransport.fromString(uiState.aetherTransport) == AetherTransport.fromString(initialConfig.aetherTransport)
         }
@@ -156,6 +183,18 @@ class ServerAetherActivity : BaseServerActivity() {
 
         LaunchedEffect(protocol) {
             viewModel.showIdentity(protocol)
+        }
+
+        LaunchedEffect(masqueSniResult) {
+            masqueSniResult?.let {
+                it.route?.let { route ->
+                    endpointEdited = true
+                    applyScanResult(uiState, route)
+                }
+                uiState.aetherUserMasqueSni = it.value
+                uiState.aetherUserMasqueSniRevision = it.revision
+                viewModel.onMasqueSniResultHandled()
+            }
         }
 
         LaunchedEffect(scanState) {
@@ -190,7 +229,7 @@ class ServerAetherActivity : BaseServerActivity() {
             when (val check = keysCheck) {
                 is AetherKeysCheck.SaveReady -> {
                     viewModel.onKeysCheckHandled()
-                    saveChecked(uiState, check.profile, listenPort)
+                    saveChecked(uiState, check.profile, listenPort, keepLatestEndpoint = !endpointEdited)
                 }
 
                 is AetherKeysCheck.Refused -> {
@@ -204,7 +243,18 @@ class ServerAetherActivity : BaseServerActivity() {
 
         ServerEditorScaffold(
             title = serverConfigType.toString(),
-            onSaveClick = { requestSave(uiState, listenPort) }
+            onSaveClick = {
+                if (visibleRoute != null) {
+                    if (protocol.twoHops) {
+                        uiState.aetherWiwOuter = visibleRoute.endpoint.toString()
+                        visibleRoute.innerHop?.let { uiState.aetherWiwInner = it.toString() }
+                    } else {
+                        uiState.address = visibleRoute.endpoint.host
+                        uiState.port = visibleRoute.endpoint.port.toString()
+                    }
+                }
+                requestSave(uiState, listenPort)
+            }
         ) {
             liveEndpoint?.let { endpoint ->
                 Text(
@@ -247,11 +297,71 @@ class ServerAetherActivity : BaseServerActivity() {
                 // The server name the MASQUE handshakes put in their ClientHello, on either carrier and both hops;
                 // the HTTP host of the CONNECT request stays the core's.
                 FormTextField(
-                    stringResource(R.string.aether_lab_masque_sni),
-                    uiState.aetherMasqueSni,
-                    { uiState.aetherMasqueSni = it },
-                    keyboardType = KeyboardType.Uri
+                    stringResource(R.string.aether_panel_sni),
+                    managedMasqueSni?.automaticWinner ?: managedMasqueSni?.panel
+                        ?: stringResource(R.string.aether_panel_sni_default, com.v2ray.ang.AppConfig.AETHER_MASQUE_SNI),
+                    {},
+                    enabled = false,
+                    supportingText = activeSni.collectAsStateWithLifecycle().value?.let {
+                        stringResource(R.string.aether_sni_live, it)
+                    } ?: managedMasqueSni?.automaticWinner?.let { stringResource(R.string.aether_sni_active, it) },
                 )
+                val userSni = uiState.aetherUserMasqueSni
+                FormTextField(
+                    stringResource(R.string.aether_user_sni),
+                    userSni,
+                    {
+                        uiState.aetherUserMasqueSni = it
+                        uiState.aetherUserMasqueSniRevision = managedMasqueSni?.revision
+                    },
+                    enabled = !isBusy,
+                    keyboardType = KeyboardType.Uri,
+                    supportingText = if (userSni.isNotBlank() && uiState.aetherUserMasqueSniRevision != managedMasqueSni?.revision)
+                        stringResource(R.string.aether_sni_panel_priority) else null,
+                )
+                SettingsSwitchItem(
+                    title = stringResource(R.string.aether_use_custom_sni_list),
+                    checked = useCustomSniList,
+                    onCheckedChange = {
+                        useCustomSniList = it
+                        viewModel.clearMasqueSniResults()
+                    },
+                    enabled = !isBusy,
+                )
+                if (useCustomSniList) {
+                    FormTextField(
+                        stringResource(R.string.aether_custom_sni_list),
+                        customSniList,
+                        {
+                            customSniList = it
+                            viewModel.clearMasqueSniResults()
+                        },
+                        enabled = !isBusy,
+                        supportingText = stringResource(R.string.aether_custom_sni_list_hint),
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        val draft = uiState.toProfileItem(initialConfig, listenPort)
+                        val pinned = visibleRoute?.let { route ->
+                            draft.copy().also { AetherScanner.applyScan(it, route) }
+                        } ?: draft
+                        viewModel.scanMasqueSni(pinned, customSniNames.takeIf { useCustomSniList })
+                    },
+                    enabled = !isBusy && if (useCustomSniList) customSniNames.isNotEmpty()
+                        else managedMasqueSni?.hasCandidates == true,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                ) {
+                    Text(stringResource(if (masqueSniScanning) R.string.aether_import_progress_working else R.string.aether_scan_sni))
+                }
+                passingMasqueSni.forEach { (name, ping) ->
+                    TextButton(onClick = {
+                        uiState.aetherUserMasqueSni = name
+                        uiState.aetherUserMasqueSniRevision = managedMasqueSni?.revision
+                    }, enabled = !isBusy && ping > 0L, modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Text(if (ping > 0L) "$name · $ping ms" else "$name · —")
+                    }
+                }
             }
             if (usesHttp2) {
                 SettingsSwitchItem(
@@ -508,7 +618,9 @@ class ServerAetherActivity : BaseServerActivity() {
             }
             // The command the core is started with, built from the settings above and open to a hand
             // that needs an option the settings have no field for.
-            val builtCommand = AetherCore.of(uiState.toProfileItem(initialConfig, listenPort).copy(aetherCommand = null), listenPort).command
+            val builtCommand = AetherCore.of(
+                viewModel.withManagedMasqueSni(uiState.toProfileItem(initialConfig, listenPort).copy(aetherCommand = null)), listenPort,
+            ).command
             val customCommand = uiState.aetherCommand.isNotBlank() && uiState.aetherCommand.trim() != builtCommand
             FormTextField(
                 stringResource(R.string.aether_lab_command),
@@ -531,9 +643,14 @@ class ServerAetherActivity : BaseServerActivity() {
                 AetherManualSpeedPanel(
                     state = speedTest,
                     enabled = isCoreAvailable && !isScanning,
-                    canSelect = speedTest.profile == draft,
+                    canSelect = speedTest.profile == draft && speedTest.registrationMode == null,
+                    showRegistrationModes = protocol == AetherProtocol.MASQUE && !customCommand,
+                    onRegistration = viewModel::setSpeedTestRegistration,
                     onSetting = viewModel::setSpeedTestSetting,
-                    onRun = { viewModel.runSpeedTest(draft) },
+                    onRun = {
+                        if (protocol != AetherProtocol.MASQUE || customCommand) viewModel.setSpeedTestRegistration(null)
+                        viewModel.runSpeedTest(draft)
+                    },
                     onCancel = viewModel::cancelSpeedTest,
                     onSelect = { route ->
                         if (speedTest.profile == uiState.toProfileItem(initialConfig, listenPort)) {
@@ -556,7 +673,8 @@ class ServerAetherActivity : BaseServerActivity() {
                 },
                 onAnyway = {
                     viewModel.onKeysCheckHandled()
-                    if (missing.scan) scanChecked(uiState, missing.profile, listenPort) else saveChecked(uiState, missing.profile, listenPort)
+                    if (missing.scan) scanChecked(uiState, missing.profile, listenPort)
+                    else saveChecked(uiState, missing.profile, listenPort, keepLatestEndpoint = !endpointEdited)
                 },
                 onDismiss = viewModel::onKeysCheckHandled
             )
@@ -585,9 +703,11 @@ class ServerAetherActivity : BaseServerActivity() {
      * made on [checked], the profile the screen held at the tap; one edited while the check ran is checked in its turn,
      * rather than saved without its own check.
      */
-    private fun saveChecked(state: ServerUiState, checked: ProfileItem, listenPort: Int) {
+    private fun saveChecked(state: ServerUiState, checked: ProfileItem, listenPort: Int, keepLatestEndpoint: Boolean) {
         if (isFinishing) return
-        if (holdsChecked(state.toProfileItem(initialConfig, listenPort), checked, listenPort)) saveServer(state) else requestSave(state, listenPort)
+        if (holdsChecked(state.toProfileItem(initialConfig, listenPort), checked, listenPort)) {
+            saveServer(state, keepLatestAetherEndpoint = keepLatestEndpoint)
+        } else requestSave(state, listenPort)
     }
 
     /**

@@ -12,14 +12,19 @@ import com.v2ray.ang.core.AetherScanner
 import com.v2ray.ang.core.AetherSpeedSettings
 import com.v2ray.ang.core.CoreOutboundBuilder
 import com.v2ray.ang.core.ExitNodeOutbound
+import com.v2ray.ang.core.ManagedConnectionPolicy
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.AetherKeyKind
 import com.v2ray.ang.enums.AetherProtocol
 import com.v2ray.ang.fmt.AetherFmt
+import com.v2ray.ang.handler.ControlPanelRepository
+import com.v2ray.ang.handler.ProSubscriptionStore
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.handler.proGroupNumber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The daemon's live Aether session; [protocol] is null when only its listener could be seen. */
 data class AetherSession(val protocol: AetherProtocol?) {
@@ -38,6 +43,8 @@ data class AetherSession(val protocol: AetherProtocol?) {
 
 interface AetherEditorSource {
     suspend fun isCoreAvailable(): Boolean
+    suspend fun syncConnectionPolicy(group: String) = Unit
+    suspend fun scanMasqueSni(profile: ProfileItem, names: List<String>): Pair<AetherScanResult, List<Pair<String, Long>>>? = null
 
     /** The daemon's live Aether session, scanning or connected, or null; every Aether profile shares its key files. */
     suspend fun activeSession(): AetherSession?
@@ -48,6 +55,7 @@ interface AetherEditorSource {
     fun radarBudgetMs(profile: ProfileItem, verified: Boolean): Long =
         java.util.concurrent.TimeUnit.SECONDS.toMillis(AetherSpeedSettings.radarTimeoutSeconds(verified))
     suspend fun scanFromRadar(profile: ProfileItem, verified: Boolean, ipv6Only: Boolean, budgetMs: Long): AetherScanResult? = null
+    suspend fun scanVerifiedFromRadar(profile: ProfileItem, verified: Boolean, ipv6Only: Boolean, budgetMs: Long): AetherScanResult? = null
     suspend fun scanFromLightning(profile: ProfileItem): AetherScanResult? = null
     suspend fun scanForHomeSetup(profile: ProfileItem): List<AetherScanResult> = emptyList()
     suspend fun scanForProfileAction(profile: ProfileItem, rebuild: Boolean): AetherScanResult? = null
@@ -110,8 +118,31 @@ class AetherEditorRepository(private val context: Context) : AetherEditorSource 
     override fun radarBudgetMs(profile: ProfileItem, verified: Boolean): Long =
         AetherRouteRefresh.radarBudgetMs(profile, verified)
 
+    override suspend fun syncConnectionPolicy(group: String) {
+        val token = ProSubscriptionStore.tokenFor(group)
+        if (proGroupNumber(group) > 0 && token == null) return
+        val panel = ControlPanelRepository(context, AetherRouteRefresh.directNetwork(context))
+        val data = withTimeoutOrNull(4_000L) { panel.syncConnectionPolicy(token, receipt = null) } ?: return
+        if (ProSubscriptionStore.tokenFor(group) != token) return
+        val previous = ManagedConnectionPolicy.read(group)
+        val updated = ManagedConnectionPolicy.receive(data, previous, System.currentTimeMillis())
+        if (updated != null && updated != previous) updated.save(group)
+    }
+
+    override suspend fun scanMasqueSni(profile: ProfileItem, names: List<String>): Pair<AetherScanResult, List<Pair<String, Long>>>? =
+        AetherRouteRefresh.scanEditorMasqueSni(context, profile, names)
+
     override suspend fun scanFromRadar(profile: ProfileItem, verified: Boolean, ipv6Only: Boolean, budgetMs: Long): AetherScanResult? =
         AetherRouteRefresh.scanForProfileAction(context, profile, verified, ipv6Only, radarBudgetMs = budgetMs)
+
+    override suspend fun scanVerifiedFromRadar(profile: ProfileItem, verified: Boolean, ipv6Only: Boolean, budgetMs: Long): AetherScanResult? {
+        val network = AetherRouteRefresh.directNetwork(context) ?: throw java.io.IOException("No direct network for panel scan")
+        val route = AetherRouteRefresh.scanForProfileAction(
+            context, profile, verified, ipv6Only, radarBudgetMs = budgetMs, panelScan = true,
+        )
+        if (AetherRouteRefresh.directNetwork(context) != network) throw java.io.IOException("Network changed during panel scan")
+        return route
+    }
 
     override suspend fun scanFromLightning(profile: ProfileItem): AetherScanResult? =
         AetherRouteRefresh.scanForProfileAction(context, profile, rebuild = true, quickLightning = true)

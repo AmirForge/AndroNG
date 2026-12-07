@@ -36,6 +36,9 @@ data class AetherScanResult(
     val innerHop: AetherEndpoint? = null,
     val candidates: List<String> = emptyList(),
     val transport: AetherTransport? = null,
+    val masqueSni: String? = null,
+    val masqueSniRevision: String? = null,
+    val sharedMasqueSni: Boolean = false,
 )
 
 object AetherScanner {
@@ -52,8 +55,15 @@ object AetherScanner {
     private val exitAccepted = Regex("""exit location \S+ accepted""")
     private val exitRejected = Regex("""exit location \S+ rejected""")
 
-    internal fun applyScan(profile: ProfileItem, result: AetherScanResult) {
+    internal fun applyScan(profile: ProfileItem, result: AetherScanResult, replaceUserSni: Boolean = false) {
         val protocol = AetherProtocol.fromString(profile.aetherProtocol)
+        profile.aetherTestedMasqueSni = result.masqueSni.takeIf { protocol.overMasque }
+        profile.aetherTestedMasqueSniRevision = result.masqueSniRevision.takeIf { profile.aetherTestedMasqueSni != null }
+        profile.aetherSharedMasqueSni = result.sharedMasqueSni && profile.aetherTestedMasqueSni != null
+        if (replaceUserSni && profile.aetherSharedMasqueSni) {
+            profile.aetherUserMasqueSni = null
+            profile.aetherUserMasqueSniRevision = null
+        }
         val candidates = result.candidates.ifEmpty { listOf(encode(result)) }.take(endpointCount(profile))
         result.transport?.let { profile.aetherTransport = it.type }
         // Keep a single-family profile compatible with the endpoint selected by a new scan.

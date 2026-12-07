@@ -261,7 +261,7 @@
 
     <string name="title_pref_vpn_interface_address">Địa chỉ giao diện VPN</string>
 
-    <string name="title_pref_vpn_mtu">VPN MTU (mặc định 1500)</string>
+    <string name="title_pref_vpn_mtu">VPN MTU (mặc định %1$d)</string>
 
 
     <string name="title_pref_domestic_dns">DNS cho kết nối trực tiếp (không bắt buộc)</string>
@@ -595,6 +595,13 @@
     <string name="aether_lab_protocol">Giao thức</string>
     <string name="aether_lab_transport">Truyền tải</string>
     <string name="aether_lab_masque_sni">Tên máy chủ MASQUE (SNI)</string>
+    <string name="aether_lab_masque_sni_winner">Tên máy chủ được chọn qua kiểm tra SNI</string>
+    <string name="aether_panel_sni">SNI từ bảng điều khiển</string>
+    <string name="aether_panel_sni_default">Mặc định (%1$s)</string>
+    <string name="aether_user_sni">SNI người dùng</string>
+    <string name="aether_scan_sni">Quét SNI</string>
+    <string name="aether_sni_active">Được chọn khi quét điểm cuối: %1$s</string>
+    <string name="aether_sni_panel_priority">Bảng điều khiển đã đổi SNI. Hãy sửa trường này hoặc quét lại để dùng SNI của bạn.</string>
     <string name="aether_lab_scan_mode">Chế độ quét</string>
     <string name="aether_lab_obfuscation">Làm rối</string>
     <string name="aether_lab_ip_version">Phiên bản IP</string>
@@ -918,4 +925,6 @@
     <string name="home_setup_failed">Không thể chuẩn bị ứng dụng. Hãy kiểm tra kết nối Internet và thử lại.</string>
     <string name="home_setup_retry">Thử lại</string>
     <string name="home_setup_choose">Chọn cấu hình của bạn</string>
+    <string name="aether_sni_scan_failed">Quét SNI không xác minh được kết nối hoạt động</string>
+    <string name="aether_sni_passing">SNI hoạt động: %1$s</string>
 </resources>

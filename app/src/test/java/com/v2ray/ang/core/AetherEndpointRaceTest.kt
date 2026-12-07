@@ -143,6 +143,34 @@ class AetherEndpointRaceTest {
     }
 
     @Test
+    fun `a saved backup starts only after the primary fails`() {
+        val ready = CountDownLatch(0)
+        val won = CountDownLatch(1)
+        val primaryRejected = CountDownLatch(1)
+        val winner = AtomicInteger(-1)
+        val race = AetherEndpointRace(
+            listenPort = freePort(),
+            commands = listOf(listOf("primary"), listOf("backup")),
+            startProcess = { command, port ->
+                if (command.single() == "backup") assertEquals(0L, primaryRejected.count)
+                NativeServer(port, ready, 0)
+            },
+            onOutput = {},
+            onFailure = { throw AssertionError(it) },
+            onWinner = { winner.set(it); won.countDown() },
+            onExit = { fail("backup exited") },
+            validate = { command, _ -> command.single() == "backup" },
+            waitForPrimary = true,
+            onCandidateRejected = { index -> if (index == 0) primaryRejected.countDown() },
+        )
+        race.use {
+            it.start()
+            assertTrue(won.await(5, TimeUnit.SECONDS))
+            assertEquals(1, winner.get())
+        }
+    }
+
+    @Test
     fun `unresponsive saved endpoints finish the race so its caller can scan once`() {
         val neverReady = CountDownLatch(1)
         val failed = CountDownLatch(1)

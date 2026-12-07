@@ -799,7 +799,8 @@ object AetherCoreManager {
         if (torModeOf(arguments) != AetherTor.OFF || psiphonModeOf(arguments) != AetherPsiphon.OFF) {
             throw IOException("Unsupported Aether connection mode")
         }
-        val isolated = AetherIdentityManager.isRefreshSlot(context, keysDir)
+        val registrationTest = AetherRegistrationExperiment.isTestSlot(context, keysDir)
+        val isolated = AetherIdentityManager.isRefreshSlot(context, keysDir) || registrationTest
         val workDir = (keysDir?.takeIf { isolated } ?: AetherIdentityManager.workDir(context)).apply { mkdirs() }
         // A renewal stopped while it moved its new keys into place is finished before a core reads them.
         if (!isolated && !AetherIdentityManager.settle(context)) {
@@ -827,6 +828,7 @@ object AetherCoreManager {
             put("AETHER_CONFIG", File(workDir, AetherIdentityManager.BASE_FILE).absolutePath)
             put("AETHER_MASQUE_CONFIG", File(keys, AetherIdentityManager.MASQUE_FILE).absolutePath)
             put("AETHER_WG_CONFIG", File(keys, AetherIdentityManager.WIREGUARD_FILE).absolutePath)
+            if (registrationTest) put("AETHER_REPROVISION", "0")
         }
         return builder.start()
     }
@@ -1837,7 +1839,12 @@ object AetherCoreManager {
                 AetherRouteHistory.forNetwork(it.asn, protocolOf(arguments), transport)
             }
         } else null
-        if (target.alternatives.size > 1) {
+        val profileHistory = if (profileGuid != null && directProfile && directNetwork != null &&
+            AetherRouteRefresh.directNetwork(context) == directNetwork
+        ) AetherRouteHistory.forProfileNetwork(context, directNetwork, profileGuid, arguments) else null
+        val backup = AetherRouteHistory.backupArguments(arguments, profileHistory?.candidates().orEmpty(), ipv6Only)
+        val hasPrimary = AetherRouteHistory.candidateOf(arguments) != null
+        if (target.alternatives.size > 1 || backup != null && hasPrimary) {
             val history = profileGuid?.takeIf { directProfile }?.let { AetherRouteHistory.forProfile(context, it) }
             val preferred = history?.preferred
             val configured = AetherRouteHistory.order(target.alternatives, preferred)
@@ -1848,13 +1855,22 @@ object AetherCoreManager {
                         configured.size < 50 && protocolOf(it) == AetherProtocol.MASQUE && transport == AetherTransport.HTTP2
                     }?.let { AetherRouteHistory.argumentsWithCandidate(it, route) }
             }
-            val commands = if (remembered == null) configured else listOf(remembered) + configured.filter { it != remembered }
+            val commands = when {
+                backup != null && hasPrimary -> (listOf(arguments, backup) + configured).distinctBy {
+                    AetherRouteHistory.fingerprint(it)
+                }.take(50)
+                remembered != null -> listOf(remembered) + configured.filter { it != remembered }
+                else -> configured
+            }
             val selected = AtomicInteger(-1)
             val observed = ConcurrentHashMap<Int, AetherScanResult>()
             val race = AetherEndpointRace(
                 listenPort = target.port,
                 commands = commands,
                 startProcess = { command, port ->
+                    if (command == backup && AetherRouteRefresh.directNetwork(context) != directNetwork) {
+                        throw IOException("Underlying network changed before starting the saved route")
+                    }
                     startProcess(
                         context, withListener(command, listenerFlagOf(command), port), markSession = true, exitKey = exitKey,
                         keysDir = target.keysDir, fastConnect = target.fastConnect,
@@ -1869,6 +1885,7 @@ object AetherCoreManager {
                     val expected = AetherRouteHistory.candidateOf(commands[index])
                     val actual = observed[index]
                     target.source = when {
+                        commands[index] == backup -> Source.FALLBACK
                         commands[index] == remembered && (actual == null || actual == expected) -> Source.STORED
                         remembered != null -> Source.FALLBACK
                         else -> Source.NORMAL
@@ -1894,7 +1911,9 @@ object AetherCoreManager {
                         }
                     } else if (release(target)) target.onExit()
                 },
-                preferFirst = remembered != null || (preferred != null && AetherRouteHistory.fingerprint(commands.first()) == preferred),
+                preferFirst = backup != null || remembered != null ||
+                    (preferred != null && AetherRouteHistory.fingerprint(commands.first()) == preferred),
+                waitForPrimary = backup != null && hasPrimary,
                 timeoutMs = if (directProfile) 8_000L else null,
                 rejectOutput = { line -> directProfile && (line.contains("h2 connect-ip status 400") ||
                     (line.contains("last known-good gateway") && line.contains("rescanning"))) },
@@ -1905,6 +1924,13 @@ object AetherCoreManager {
                     }
                 },
                 onCandidateRejected = { index ->
+                    if (profileHistory != null) AetherRouteHistory.candidateOf(commands[index])?.let { rejected ->
+                        lifecycle.execute {
+                            if (session === target && AetherRouteRefresh.directNetwork(context) == directNetwork) {
+                                profileHistory.recordFailure(rejected)
+                            }
+                        }
+                    }
                     remembered?.takeIf { it == commands[index] }?.let { AetherRouteHistory.candidateOf(it) }?.let { rejected ->
                         lifecycle.execute {
                             if (session === target && AetherRouteRefresh.directNetwork(context) == directNetwork) {
@@ -1925,10 +1951,15 @@ object AetherCoreManager {
             }
             return
         }
-        val scan = if (directProfile && AetherRouteHistory.candidateOf(arguments) == null) {
+        val scan = if (directProfile && !hasPrimary) {
             freshScanArguments(arguments, ipv6Only)
         } else null
         val turbo = scan?.let(::turboStartupScan)
+        if (backup != null && scan != null) {
+            target.source = Source.STORED
+            openSingle(target, context, backup, exitKey, retryArguments = turbo ?: scan)
+            return
+        }
         openSingle(target, context, turbo ?: scan ?: arguments, exitKey, retryArguments = scan?.takeIf { turbo != null })
     }
 

@@ -370,11 +370,16 @@ object AetherFmt : FmtBase() {
      */
     private fun normalizeMasqueSni(config: ProfileItem): Problem? {
         val name = config.aetherMasqueSni?.trim().orEmpty()
+        val userName = config.aetherUserMasqueSni?.trim().orEmpty()
         val inUse = AetherProtocol.fromString(config.aetherProtocol).overMasque &&
             AetherPsiphon.fromString(config.aetherPsiphon) != AetherPsiphon.ONLY &&
             AetherTor.fromString(config.aetherTor) != AetherTor.ONLY
-        if (inUse && name.isNotEmpty() && !isMasqueSni(name)) return Problem.INVALID_MASQUE_SNI
+        if (inUse && (name.isNotEmpty() && !isMasqueSni(name) || userName.isNotEmpty() && !isMasqueSni(userName))) {
+            return Problem.INVALID_MASQUE_SNI
+        }
         config.aetherMasqueSni = name.takeUnless { it.isEmpty() || it == AppConfig.AETHER_MASQUE_SNI }
+        config.aetherUserMasqueSni = userName.takeIf(String::isNotEmpty)
+        if (config.aetherUserMasqueSni == null) config.aetherUserMasqueSniRevision = null
         return null
     }
 

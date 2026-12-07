@@ -58,8 +58,11 @@ class MainViewModelProSubscriptionTest {
         whenever(source.mainServiceEvent).thenReturn(MutableSharedFlow())
         whenever(source.getSelectedSubscriptionId()).thenReturn("")
         whenever(source.getSubscriptions()).thenAnswer { if (group) listOf(SubscriptionCache(AppConfig.PRO_SUBSCRIPTION_ID, SubscriptionItem())) else emptyList() }
-        whenever(source.getServerGuidList(any())).thenAnswer { if (group && imported > 0) listOf("staged") else emptyList() }
-        whenever(quick.verifyProEndpoints(any(), any())).thenReturn(true)
+        whenever(source.getServerGuidList(any())).thenAnswer {
+            if (group && imported > 0) listOf(if (it.getArgument<String>(0).isEmpty()) "saved-endpoint" else "staged")
+            else emptyList()
+        }
+        whenever(quick.refreshActivatedPro(any(), any())).thenReturn(QuickAetherProfile.RefreshResult(emptyList()))
         whenever(source.getSubscriptionItem(eq(AppConfig.PRO_SUBSCRIPTION_ID))).thenAnswer { if (group) SubscriptionItem() else null }
         whenever(source.ensureProSubscription(AppConfig.PRO_SUBSCRIPTION_ID)).thenAnswer { group = true; AppConfig.PRO_SUBSCRIPTION_ID }
         whenever(source.importFreeProfiles(any(), eq(AppConfig.PRO_SUBSCRIPTION_ID))).thenAnswer { imported++; 1 }
@@ -106,6 +109,20 @@ class MainViewModelProSubscriptionTest {
         assertFalse(vm.uiState.value.isPro); assertTrue(vm.uiState.value.proBlockedUntil > System.currentTimeMillis())
         assertEquals(R.string.pro_rate_limited, vm.uiState.value.proError)
         assertFalse(group)
+    }
+
+    @Test fun `Pro activation finishes before the background scan starts`() = runBlocking {
+        val scanStarted = CompletableDeferred<Boolean>()
+        whenever(quick.refreshActivatedPro(eq(setOf("staged")), eq(false))).thenAnswer {
+            scanStarted.complete(!vm.isLoading.value && vm.uiState.value.isPro &&
+                vm.uiState.value.selectedGroupId == AppConfig.PRO_SUBSCRIPTION_ID)
+            QuickAetherProfile.RefreshResult(emptyList())
+        }
+
+        submit()
+        assertTrue(withTimeout(5000) { scanStarted.await() })
+        verify(quick).reuseProEndpoints(setOf("staged"), listOf("saved-endpoint"), false)
+        Unit
     }
     @Test fun `server cooldown is persisted and shown`() = runBlocking {
         vm.loadProConfigs = { _, _ -> throw ProRequestException("rate_limited", 1800) }

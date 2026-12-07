@@ -102,6 +102,8 @@ class ServerUiState(
     aetherProtocol: String = AetherProtocol.WIREGUARD.type,
     aetherTransport: String = AetherTransport.HTTP3.type,
     aetherMasqueSni: String = AETHER_MASQUE_SNI,
+    aetherUserMasqueSni: String = "",
+    aetherUserMasqueSniRevision: String? = null,
     aetherScanMode: String = AetherScanMode.BALANCED.type,
     aetherEndpointCount: Int = 1,
     aetherSmartSelection: Boolean = false,
@@ -202,6 +204,8 @@ class ServerUiState(
     var aetherProtocol by mutableStateOf(aetherProtocol)
     var aetherTransport by mutableStateOf(aetherTransport)
     var aetherMasqueSni by mutableStateOf(aetherMasqueSni)
+    var aetherUserMasqueSni by mutableStateOf(aetherUserMasqueSni)
+    var aetherUserMasqueSniRevision by mutableStateOf(aetherUserMasqueSniRevision)
     var aetherScanMode by mutableStateOf(aetherScanMode)
     var aetherEndpointCount by mutableStateOf(aetherEndpointCount)
     var aetherSmartSelection by mutableStateOf(aetherSmartSelection)
@@ -345,6 +349,11 @@ class ServerUiState(
         val isMasque = configType == EConfigType.MASQUE
         val isHysteria2 = configType == EConfigType.HYSTERIA2
         val isAether = configType == EConfigType.AETHER
+        val sameAetherRoute = isAether && aetherProtocol == initialConfig.aetherProtocol &&
+            aetherTransport == initialConfig.aetherTransport && address.nullIfBlank() == initialConfig.server.nullIfBlank() &&
+            port.nullIfBlank() == initialConfig.serverPort.nullIfBlank() &&
+            aetherWiwOuter.nullIfBlank() == initialConfig.aetherWiwOuter.nullIfBlank() &&
+            aetherWiwInner.nullIfBlank() == initialConfig.aetherWiwInner.nullIfBlank()
         val isPsiphon = isAether && aetherPsiphon != AetherPsiphon.OFF.type
         val isTor = isAether && aetherTor != AetherTor.OFF.type
 
@@ -423,6 +432,11 @@ class ServerUiState(
             aetherTransport = if (isAether) aetherTransport else null,
             // Kept whatever the protocol, as the transport is.
             aetherMasqueSni = if (isAether) aetherMasqueSni.nullIfBlank() else null,
+            aetherUserMasqueSni = aetherUserMasqueSni.trim().takeIf { isAether && it.isNotEmpty() },
+            aetherUserMasqueSniRevision = aetherUserMasqueSniRevision.takeIf { isAether && aetherUserMasqueSni.isNotBlank() },
+            aetherTestedMasqueSni = initialConfig.aetherTestedMasqueSni.takeIf { sameAetherRoute },
+            aetherTestedMasqueSniRevision = initialConfig.aetherTestedMasqueSniRevision.takeIf { sameAetherRoute },
+            aetherSharedMasqueSni = sameAetherRoute && initialConfig.aetherSharedMasqueSni,
             aetherScanMode = if (isAether) aetherScanMode else null,
             aetherSmartSelection = aetherSmartSelection.takeIf { isAether && it },
             aetherEndpointCount = aetherEndpointCount.takeIf { isAether && it > 1 },
@@ -541,6 +555,8 @@ class ServerUiState(
                 aetherTransport = AetherTransport.fromString(initialConfig.aetherTransport).type,
                 // Shown filled in, as the ECH settings are, so that what the core is told is in sight.
                 aetherMasqueSni = initialConfig.aetherMasqueSni.nullIfBlank() ?: AETHER_MASQUE_SNI,
+                aetherUserMasqueSni = initialConfig.aetherUserMasqueSni.orEmpty(),
+                aetherUserMasqueSniRevision = initialConfig.aetherUserMasqueSniRevision,
                 aetherScanMode = AetherScanMode.fromString(initialConfig.aetherScanMode).type,
                 aetherSmartSelection = initialConfig.aetherSmartSelection == true,
                 aetherEndpointCount = (initialConfig.aetherEndpointCount ?: 1).coerceIn(1, 50),

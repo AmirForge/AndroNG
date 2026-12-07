@@ -261,7 +261,7 @@
 
     <string name="title_pref_vpn_interface_address">Адрес интерфейса VPN</string>
 
-    <string name="title_pref_vpn_mtu">VPN MTU (по умолчанию 1500)</string>
+    <string name="title_pref_vpn_mtu">VPN MTU (по умолчанию %1$d)</string>
 
 
     <string name="title_pref_domestic_dns">DNS для прямых подключений (необязательно)</string>
@@ -601,6 +601,13 @@
     <string name="aether_lab_protocol">Протокол</string>
     <string name="aether_lab_transport">Транспорт</string>
     <string name="aether_lab_masque_sni">Имя сервера MASQUE (SNI)</string>
+    <string name="aether_lab_masque_sni_winner">Выбрано по результатам проверки SNI</string>
+    <string name="aether_panel_sni">SNI панели</string>
+    <string name="aether_panel_sni_default">По умолчанию (%1$s)</string>
+    <string name="aether_user_sni">SNI пользователя</string>
+    <string name="aether_scan_sni">Проверить SNI</string>
+    <string name="aether_sni_active">Выбрано при проверке адреса: %1$s</string>
+    <string name="aether_sni_panel_priority">Панель обновила SNI. Измените это поле или повторите проверку, чтобы использовать свой SNI.</string>
     <string name="aether_lab_scan_mode">Режим сканирования</string>
     <string name="aether_lab_obfuscation">Обфускация</string>
     <string name="aether_lab_ip_version">Версия IP</string>
@@ -926,4 +933,6 @@
     <string name="home_setup_failed">Не удалось завершить подготовку. Проверьте подключение к интернету и повторите попытку.</string>
     <string name="home_setup_retry">Повторить</string>
     <string name="home_setup_choose">Выберите конфигурации</string>
+    <string name="aether_sni_scan_failed">Проверка SNI не подтвердила рабочее соединение</string>
+    <string name="aether_sni_passing">Рабочие SNI: %1$s</string>
 </resources>

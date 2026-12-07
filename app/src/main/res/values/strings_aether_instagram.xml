@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_speed_instagram_pass">Instagram CDN passed (+1)</string>
+    <string name="aether_speed_instagram_fail">Instagram CDN failed</string>
+    <string name="aether_speed_instagram_skipped">Instagram CDN untested</string>
+</resources>

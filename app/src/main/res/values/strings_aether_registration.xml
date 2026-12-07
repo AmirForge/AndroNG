@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_experiment_title">Compare MASQUE registrations</string>
+    <string name="aether_experiment_hint">Each test registers a device and stores its key separately. The addresses below are peers reported by the registration API.</string>
+    <string name="aether_experiment_warp_plus">WARP+</string>
+    <string name="aether_experiment_license">WARP+ license key</string>
+    <string name="aether_experiment_zero_trust">Zero Trust</string>
+    <string name="aether_experiment_team">Team name</string>
+    <string name="aether_experiment_open_login">Open team sign-in</string>
+    <string name="aether_experiment_token">Enrollment token (value after token=)</string>
+    <string name="aether_experiment_register">Register and check peers</string>
+    <string name="aether_experiment_running">Registering…</string>
+    <string name="aether_experiment_failed">Registration did not complete. Check the credentials and network.</string>
+    <string name="aether_experiment_not_reported">Not reported</string>
+    <string name="aether_experiment_account">Account type: %1$s</string>
+    <string name="aether_experiment_ipv4">Reported IPv4: %1$s</string>
+    <string name="aether_experiment_ipv6">Reported IPv6: %1$s</string>
+    <string name="aether_experiment_ordinary">Regular WARP</string>
+    <string name="aether_experiment_scan_identity">Registration used for testing</string>
+    <string name="aether_experiment_scan_reported">Tests the peers returned by this registration with its saved MASQUE key.</string>
+    <string name="aether_experiment_scan_missing">Register this account in Get WARP Keys first.</string>
+</resources>

@@ -22,6 +22,7 @@ internal class AetherEndpointRace(
     private val onExit: () -> Unit,
     private val validate: (List<String>, Int) -> Boolean = { _, _ -> true },
     private val preferFirst: Boolean = false,
+    private val waitForPrimary: Boolean = false,
     private val timeoutMs: Long? = null,
     private val rejectOutput: (String) -> Boolean = { false },
     private val onCandidateOutput: (Int, String) -> Unit = { _, _ -> },
@@ -38,6 +39,7 @@ internal class AetherEndpointRace(
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val selected = CountDownLatch(1)
     private val firstStarted = CountDownLatch(if (preferFirst) 1 else 0)
+    private val primaryResolved = CountDownLatch(if (waitForPrimary) 1 else 0)
     private val remaining = AtomicInteger(commands.size)
     private var listener: ServerSocket? = null
     @Volatile private var closed = false
@@ -64,7 +66,10 @@ internal class AetherEndpointRace(
     private fun compete(index: Int, arguments: List<String>) {
         var candidate: Candidate? = null
         try {
-            if (index != 0) firstStarted.await()
+            if (index != 0) {
+                firstStarted.await()
+                primaryResolved.await()
+            }
             candidate = synchronized(lock) {
                 if (closed || winner != null) return
                 var port: Int
@@ -101,7 +106,10 @@ internal class AetherEndpointRace(
         } catch (e: Exception) {
             if (!closed && winner == null) onFailure(e)
         } finally {
-            if (index == 0) firstStarted.countDown()
+            if (index == 0) {
+                firstStarted.countDown()
+                primaryResolved.countDown()
+            }
             if (candidate != null && winner !== candidate) candidate.process.destroyForcibly()
             if (remaining.decrementAndGet() == 0 && winner == null) fail()
         }
@@ -150,6 +158,7 @@ internal class AetherEndpointRace(
             processes.filter { it !== candidate }
         }
         losers.forEach { it.process.destroyForcibly() }
+        primaryResolved.countDown()
         onWinner(candidate.index)
         selected.countDown()
     }
@@ -221,6 +230,7 @@ internal class AetherEndpointRace(
         val running = synchronized(lock) {
             if (closed) return
             closed = true
+            primaryResolved.countDown()
             selected.countDown()
             runCatching { listener?.close() }
             processes.toList()

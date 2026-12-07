@@ -158,6 +158,8 @@ class MainRepository(
                 )
                 AppConfig.MSG_MEASURE_CONFIG_CANCEL -> MainServiceEvent.MeasureConfigCancelled(requestId)
                 AppConfig.MSG_SERVERS_CHANGED -> MainServiceEvent.ServersChanged
+                AppConfig.MSG_MANAGED_RADAR_RESULT -> safeIntent.getStringExtra("content")
+                    ?.lineSequence()?.filter(String::isNotBlank)?.toList()?.let { MainServiceEvent.ManagedRadarResult(it) }
 
                 else -> null
             }
@@ -299,6 +301,8 @@ class MainRepository(
 
     override fun decodeServerConfig(guid: String): ProfileItem? =
         MmkvManager.decodeServerConfig(guid)
+
+    override fun readServerGroup(groupId: String) = MmkvManager.readServerGroup(groupId)
 
     override fun decodeAffiliationInfo(guid: String): ServerAffiliationInfo? =
         MmkvManager.decodeServerAffiliationInfo(guid)

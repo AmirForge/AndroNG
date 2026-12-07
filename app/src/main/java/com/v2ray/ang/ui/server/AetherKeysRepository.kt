@@ -54,7 +54,7 @@ class AetherKeysRepository(private val context: Context) : AetherKeysSource {
 
     override suspend fun loadSettings(): AetherKeysSettings = withContext(Dispatchers.IO) {
         val defaults = AetherKeysSettings()
-        AetherKeysSettings(
+        val local = AetherKeysSettings(
             kind = AetherKeyKind.fromString(MmkvManager.decodeSettingsString(AppConfig.PREF_AETHER_KEYS_KIND)),
             enrollAddress = text(AppConfig.PREF_AETHER_KEYS_ENROLL_ADDRESS, defaults.enrollAddress),
             apiSni = text(AppConfig.PREF_AETHER_KEYS_API_SNI, defaults.apiSni),
@@ -71,6 +71,7 @@ class AetherKeysRepository(private val context: Context) : AetherKeysSource {
             dialMode = text(AppConfig.PREF_AETHER_KEYS_DIAL_MODE, defaults.dialMode),
             command = text(AppConfig.PREF_AETHER_KEYS_COMMAND, defaults.command),
         )
+        com.v2ray.ang.core.ManagedConnectionPolicy.selectedPolicy()?.registration(local) ?: local
     }
 
     override suspend fun saveSettings(settings: AetherKeysSettings) {

@@ -116,7 +116,7 @@ object AetherIdentityManager {
             val settings = AetherKeysSettings(kind = kind)
             AetherCoreManager.runUntil(
                 context = context,
-                arguments = AetherCoreManager.withInfoLines(AetherKeys.arguments(settings)),
+                arguments = AetherCoreManager.withInfoLines(AetherKeys.runArguments(settings)),
                 exit = settings.exit,
                 source = "aether-scheduled-keys",
                 timeoutMs = RENEW_TIMEOUT_MS,

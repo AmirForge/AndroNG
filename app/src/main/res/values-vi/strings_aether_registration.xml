@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_experiment_title">So sánh đăng ký MASQUE</string>
+    <string name="aether_experiment_hint">Mỗi lần thử đăng ký một thiết bị và lưu khóa riêng. Các địa chỉ do API đăng ký trả về.</string>
+    <string name="aether_experiment_warp_plus">WARP+</string>
+    <string name="aether_experiment_license">Khóa giấy phép WARP+</string>
+    <string name="aether_experiment_zero_trust">Zero Trust</string>
+    <string name="aether_experiment_team">Tên nhóm</string>
+    <string name="aether_experiment_open_login">Mở trang đăng nhập nhóm</string>
+    <string name="aether_experiment_token">Mã đăng ký (giá trị sau token=)</string>
+    <string name="aether_experiment_register">Đăng ký và kiểm tra địa chỉ</string>
+    <string name="aether_experiment_running">Đang đăng ký…</string>
+    <string name="aether_experiment_failed">Chưa hoàn tất đăng ký. Hãy kiểm tra thông tin xác thực và kết nối.</string>
+    <string name="aether_experiment_not_reported">Không được báo cáo</string>
+    <string name="aether_experiment_account">Loại tài khoản: %1$s</string>
+    <string name="aether_experiment_ipv4">IPv4 được báo cáo: %1$s</string>
+    <string name="aether_experiment_ipv6">IPv6 được báo cáo: %1$s</string>
+    <string name="aether_experiment_ordinary">WARP thông thường</string>
+    <string name="aether_experiment_scan_identity">Tài khoản dùng để kiểm tra</string>
+    <string name="aether_experiment_scan_reported">Kiểm tra các địa chỉ do đăng ký trả về bằng khóa MASQUE đã lưu.</string>
+    <string name="aether_experiment_scan_missing">Trước tiên hãy đăng ký tài khoản trong mục lấy khóa WARP.</string>
+</resources>

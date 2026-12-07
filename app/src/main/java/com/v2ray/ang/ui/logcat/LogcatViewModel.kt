@@ -3,7 +3,9 @@ package com.v2ray.ang.ui.logcat
 import android.app.Application
 import androidx.lifecycle.viewModelScope
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.core.AetherRouteRefresh
 import com.v2ray.ang.ui.base.BaseViewModel
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
@@ -38,6 +40,7 @@ class LogcatViewModel(application: Application) : BaseViewModel(application) {
                 lst.add("time")
                 lst.add("-s")
                 lst.add("GoLog,${AppConfig.ANG_PACKAGE},AndroidRuntime,System.err")
+                if (BuildConfig.DEBUG) lst.add(AetherRouteRefresh.DIAGNOSTIC_LOG_TAG)
                 val process = Runtime.getRuntime().exec(lst.toTypedArray())
                 val allText = process.inputStream.bufferedReader().useLines { lines ->
                     lines.map(::redactLogAddresses).toList().asReversed()

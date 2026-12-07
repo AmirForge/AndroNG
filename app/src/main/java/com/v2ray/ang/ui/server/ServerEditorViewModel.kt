@@ -28,5 +28,6 @@ class ServerEditorViewModel(
     }
 
     /** Stores [profile], which the screen has built and checked, off the main thread. */
-    fun save(profile: ProfileItem) = launchSave { store(profile) }
+    fun save(profile: ProfileItem, keepLatestAetherEndpoint: Boolean = false) =
+        launchSave { store(profile, keepLatestAetherEndpoint) }
 }

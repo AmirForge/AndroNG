@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_speed_instagram_pass">تست CDN اینستاگرام موفق بی (+۱)</string>
+    <string name="aether_speed_instagram_fail">تست CDN اینستاگرام موفق نبی</string>
+    <string name="aether_speed_instagram_skipped">CDN اینستاگرام تست نبی</string>
+</resources>

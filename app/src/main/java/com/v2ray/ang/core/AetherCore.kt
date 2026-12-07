@@ -227,7 +227,10 @@ data class AetherCore(
             } else emptyList()
             val policy = if (profile.aetherCommand.isNullOrBlank()) ManagedConnectionPolicy.read(profile.subscriptionId) else null
             return core.copy(
-                exit = AetherExit.of(profile), alternatives = alternatives.takeIf { it.size > 1 }.orEmpty(),
+                arguments = policy?.tlsArguments(core.arguments, "configAetherTlsArgs") ?: core.arguments,
+                exit = AetherExit.of(profile), alternatives = alternatives.takeIf { it.size > 1 }.orEmpty().map {
+                    policy?.tlsArguments(it, "configAetherTlsArgs") ?: it
+                },
                 smartSelection = profile.aetherSmartSelection == true && alternatives.size > 1,
                 fastConnect = policy?.flag("configFastConnect"),
                 skipInitialDataCheck = policy?.flag("configSkipDataCheck"),

@@ -9,6 +9,44 @@ import org.junit.jupiter.api.Test
 class ProfileReplacementTest {
 
     @Test
+    fun `a compatible subscription replacement inherits its saved endpoint`() {
+        val incoming = ProfileItem.create(EConfigType.AETHER).copy(
+            remarks = "Germany", subscriptionId = "pro", aetherProtocol = "masque",
+            aetherTransport = "h2", aetherIpVersion = "v4", aetherSetupPending = true,
+        )
+        val saved = incoming.copy(server = "192.0.2.65", serverPort = "443", aetherSetupPending = null)
+        val replacement = ProfileReplacement.retainAetherEndpoint(incoming, listOf(saved))
+        assertEquals("192.0.2.65", replacement.server)
+        assertEquals("443", replacement.serverPort)
+        assertNull(replacement.aetherSetupPending)
+        assertNull(incoming.server)
+
+        assertEquals(incoming, ProfileReplacement.retainAetherEndpoint(incoming, listOf(
+            saved.copy(subscriptionId = "other"),
+            saved.copy(aetherTransport = "h3"),
+            saved.copy(remarks = "France"),
+            saved.copy(server = "2001:db8::65"),
+        )))
+        val explicit = incoming.copy(server = "192.0.2.4", serverPort = "443")
+        assertEquals(explicit, ProfileReplacement.retainAetherEndpoint(explicit, listOf(saved)))
+    }
+
+    @Test
+    fun `saving an unrelated edit keeps the endpoint stored after the editor opened`() {
+        val stored = ProfileItem.create(EConfigType.AETHER).copy(
+            remarks = "Old name", subscriptionId = "pro", aetherProtocol = "masque",
+            aetherTransport = "h2", aetherIpVersion = "v4", server = "192.0.2.65", serverPort = "443",
+        )
+        val staleDraft = stored.copy(remarks = "New name", server = null, serverPort = null)
+        val saved = ProfileReplacement.keepLatestAetherEndpoint(staleDraft, stored)
+        assertEquals("192.0.2.65", saved.server)
+        assertEquals("443", saved.serverPort)
+        assertEquals("New name", saved.remarks)
+        val changedTransport = staleDraft.copy(aetherTransport = "h3")
+        assertEquals(changedTransport, ProfileReplacement.keepLatestAetherEndpoint(changedTransport, stored))
+    }
+
+    @Test
     fun `a renamed managed Aether profile is matched by its embedded exit`() {
         val exit = profile(server = "exit.example", port = "443", password = "stable-id")
         val active = ProfileItem.create(EConfigType.AETHER).apply {

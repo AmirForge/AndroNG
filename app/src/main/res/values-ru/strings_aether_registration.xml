@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_experiment_title">Сравнение регистраций MASQUE</string>
+    <string name="aether_experiment_hint">Каждая проверка регистрирует устройство и сохраняет его ключ отдельно. Адреса получены из API регистрации.</string>
+    <string name="aether_experiment_warp_plus">WARP+</string>
+    <string name="aether_experiment_license">Лицензионный ключ WARP+</string>
+    <string name="aether_experiment_zero_trust">Zero Trust</string>
+    <string name="aether_experiment_team">Имя команды</string>
+    <string name="aether_experiment_open_login">Открыть вход в команду</string>
+    <string name="aether_experiment_token">Токен регистрации (значение после token=)</string>
+    <string name="aether_experiment_register">Зарегистрировать и проверить адреса</string>
+    <string name="aether_experiment_running">Регистрация…</string>
+    <string name="aether_experiment_failed">Не удалось завершить регистрацию. Проверьте данные и подключение.</string>
+    <string name="aether_experiment_not_reported">Не указан</string>
+    <string name="aether_experiment_account">Тип аккаунта: %1$s</string>
+    <string name="aether_experiment_ipv4">Полученный IPv4: %1$s</string>
+    <string name="aether_experiment_ipv6">Полученный IPv6: %1$s</string>
+    <string name="aether_experiment_ordinary">Обычный WARP</string>
+    <string name="aether_experiment_scan_identity">Учётная запись для проверки</string>
+    <string name="aether_experiment_scan_reported">Адреса из ответа регистрации проверяются с её сохранённым ключом MASQUE.</string>
+    <string name="aether_experiment_scan_missing">Сначала зарегистрируйте учётную запись в разделе получения ключей WARP.</string>
+</resources>

@@ -9,6 +9,29 @@ import org.junit.jupiter.api.Test
 
 class AetherSpeedSettingsTest {
     @Test
+    fun `a successful Instagram check gives one point at matching speed`() {
+        val settings = AetherSpeedSettings(uploadKb = 0, maxPingMs = 0)
+        val untested = AetherSpeedSample(pingMs = 100, connectionMs = 700, downloadMbps = 5.0)
+        val passed = untested.copy(instagramPassed = true)
+
+        assertEquals(listOf(passed to 2, untested to 1), settings.rank(listOf(untested, passed)) { it })
+    }
+
+    @Test
+    fun `auto refresh skips a route with confirmed Instagram regression when the current route passes`() {
+        val settings = AetherSpeedSettings(uploadKb = 0, maxPingMs = 0)
+        val current = AetherSpeedSample(pingMs = 100, connectionMs = 700, downloadMbps = 5.0, instagramPassed = true)
+        val failed = current.copy(downloadMbps = 10.0, instagramPassed = false)
+        val passed = current.copy(downloadMbps = 7.0)
+        val report: (String, List<Pair<Int, Int>>) -> Unit = { _, _ -> }
+
+        assertEquals(passed to false, settings.scheduledAlternative(current, listOf(failed, passed), report) { it })
+        assertNull(settings.scheduledAlternative(current, listOf(failed), report) { it })
+        assertEquals(failed to false, settings.scheduledAlternative(current.copy(instagramPassed = false), listOf(failed), report) { it })
+        assertEquals(failed, settings.selectReplacement(current.copy(instagramPassed = null), listOf(failed)) { it })
+    }
+
+    @Test
     fun `header scans share a lightweight speed test with different cycle budgets`() {
         val original = AetherSpeedSettings(uploadKb = 50)
         val speed = original.forSuperTurbo()

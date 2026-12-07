@@ -261,7 +261,7 @@
 
     <string name="title_pref_vpn_interface_address">آدرس واسط VPN</string>
 
-    <string name="title_pref_vpn_mtu">VPN MTU (پیش‌فرض 1500)</string>
+    <string name="title_pref_vpn_mtu">VPN MTU (پیش‌فرض %1$d)</string>
 
 
     <string name="title_pref_domestic_dns">DNS مستقیم (اختیاری)</string>
@@ -597,6 +597,18 @@
     <string name="aether_lab_protocol">پروتکل</string>
     <string name="aether_lab_transport">حامل</string>
     <string name="aether_lab_masque_sni">نام سرور MASQUE (SNI)</string>
+    <string name="aether_lab_masque_sni_winner">برندهٔ تست SNI</string>
+    <string name="aether_panel_sni">SNI پنل</string>
+    <string name="aether_panel_sni_default">پیش‌فرض (%1$s)</string>
+    <string name="aether_user_sni">SNI کاربر</string>
+    <string name="aether_scan_sni">اسکن SNI</string>
+    <string name="aether_use_custom_sni_list">استفاده از لیست شخصی SNI</string>
+    <string name="aether_custom_sni_list">لیست شخصی SNI</string>
+    <string name="aether_custom_sni_list_hint">هر دامنه را در یک خط بنویسید یا با ویرگول جدا کنید.</string>
+    <string name="aether_sni_active">انتخاب اسکن اندپوینت: %1$s</string>
+    <string name="aether_sni_live">مورد استفاده در اتصال فعال: %1$s</string>
+    <string name="aether_sni_panel_priority">SNI پنل تغییر کرده. برای استفاده از انتخاب خودت، این کادر رو ویرایش کن یا دوباره اسکن بزن.</string>
+    <string name="aether_lab_masque_sni_managed">از پنل مدیریت تنظیم شده است</string>
     <string name="aether_lab_scan_mode">حالت اسکن</string>
     <string name="aether_lab_obfuscation">مبهم‌سازی</string>
     <string name="aether_lab_ip_version">نسخه IP</string>
@@ -935,4 +947,8 @@
     <string name="home_setup_failed">آماده‌سازی انجام نشد. اینترنت رو بررسی کنید و دوباره تلاش کنید.</string>
     <string name="home_setup_retry">تلاش دوباره</string>
     <string name="home_setup_choose">کانفیگ‌هاتون رو انتخاب کنید</string>
+    <string name="title_pref_vpn_download_limit">سقف دانلود وی‌پی‌ان (مگابیت‌برثانیه، صفر یعنی نامحدود)</string>
+    <string name="title_pref_vpn_upload_limit">سقف آپلود وی‌پی‌ان (مگابیت‌برثانیه، صفر یعنی نامحدود)</string>
+    <string name="aether_sni_scan_failed">اسکن SNI نتونست اتصال سالمی تأیید کنه</string>
+    <string name="aether_sni_passing">SNIهای پاسخ‌دهنده: %1$s</string>
 </resources>

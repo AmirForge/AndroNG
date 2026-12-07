@@ -123,7 +123,9 @@ fun SettingsScreen(
     var vpnDns by rememberMmkvString(AppConfig.PREF_VPN_DNS, "")
     var vpnBypassLan by rememberMmkvString(AppConfig.PREF_VPN_BYPASS_LAN, AppConfig.DEFAULT_VPN_BYPASS_LAN)
     var vpnInterfaceAddress by rememberMmkvString(AppConfig.PREF_VPN_INTERFACE_ADDRESS_CONFIG_INDEX, "0")
-    var vpnMtu by rememberMmkvString(AppConfig.PREF_VPN_MTU, "")
+    var vpnMtu by rememberMmkvString(AppConfig.PREF_VPN_MTU, AppConfig.VPN_MTU.toString())
+    var vpnDownloadLimit by rememberMmkvString(AppConfig.PREF_VPN_DOWNLOAD_LIMIT_MBPS, "0")
+    var vpnUploadLimit by rememberMmkvString(AppConfig.PREF_VPN_UPLOAD_LIMIT_MBPS, "0")
 
     var mux by rememberMmkvBool(AppConfig.PREF_MUX_ENABLED, AppConfig.DEFAULT_MUX_ENABLED)
     var aetherFastConnect by rememberMmkvBool(AppConfig.PREF_AETHER_FAST_CONNECT, AppConfig.DEFAULT_AETHER_FAST_CONNECT)
@@ -351,11 +353,33 @@ fun SettingsScreen(
                     onSelected = { vpnInterfaceAddress = it }
                 )
                 SettingsEditItem(
-                    title = stringResource(R.string.title_pref_vpn_mtu),
+                    title = stringResource(R.string.title_pref_vpn_mtu, AppConfig.VPN_MTU),
                     value = vpnMtu,
                     enabled = isVpn,
                     keyboardNumber = true,
                     onValueChanged = { vpnMtu = it }
+                )
+                SettingsEditItem(
+                    title = stringResource(R.string.title_pref_vpn_download_limit),
+                    value = vpnDownloadLimit,
+                    enabled = isVpn && !enableRootMode,
+                    keyboardNumber = true,
+                    onValueChanged = { value ->
+                        value.trim().ifEmpty { "0" }.toIntOrNull()?.takeIf { it >= 0 }?.let {
+                            vpnDownloadLimit = it.toString()
+                        }
+                    }
+                )
+                SettingsEditItem(
+                    title = stringResource(R.string.title_pref_vpn_upload_limit),
+                    value = vpnUploadLimit,
+                    enabled = isVpn && !enableRootMode,
+                    keyboardNumber = true,
+                    onValueChanged = { value ->
+                        value.trim().ifEmpty { "0" }.toIntOrNull()?.takeIf { it >= 0 }?.let {
+                            vpnUploadLimit = it.toString()
+                        }
+                    }
                 )
                 SettingsSwitchItem(
                     title = stringResource(R.string.title_pref_use_hev_tunnel),

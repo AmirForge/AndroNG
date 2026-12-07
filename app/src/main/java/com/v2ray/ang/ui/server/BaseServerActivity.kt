@@ -563,14 +563,14 @@ abstract class BaseServerActivity : BaseComponentActivity() {
      * subscription the screen was opened in when it has none, see [ServerEditorViewModel]; the screen closes once it
      * is, see [ServerEditorScaffold].
      */
-    protected fun saveServer(state: ServerUiState) {
+    protected fun saveServer(state: ServerUiState, keepLatestAetherEndpoint: Boolean = false) {
         if (!validateBasicConfig(state)) return
         val config = state.toProfileItem(initialConfig, aetherListenPort)
         if (!validateCommonConfig(state, config)) return
         if (!validateProtocolConfig(config)) return
 
         config.description = AngConfigManager.generateDescription(config)
-        editor.save(config)
+        editor.save(config, keepLatestAetherEndpoint)
     }
 
     @Composable

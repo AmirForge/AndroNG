@@ -4,6 +4,7 @@ import com.v2ray.ang.dto.SubscriptionUpdateResult
 import com.v2ray.ang.dto.TestServiceMessage
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.dto.entities.ServerAffiliationInfo
+import com.v2ray.ang.dto.entities.ServersCache
 import com.v2ray.ang.dto.entities.SubscriptionCache
 import com.v2ray.ang.dto.entities.SubscriptionItem
 import kotlinx.coroutines.flow.Flow
@@ -52,6 +53,10 @@ interface MainDataSource : Closeable {
     suspend fun importFreeProfiles(content: String, subscriptionId: String): Int
 
     fun getServerGuidList(groupId: String): List<String>
+    fun readServerGroup(groupId: String): List<ServersCache> = getServerGuidList(groupId).mapNotNull { guid ->
+        val profile = decodeServerConfig(guid) ?: return@mapNotNull null
+        ServersCache(guid, profile.copy(), decodeAffiliationInfo(guid)?.testDelayMillis ?: 0L)
+    }
     fun decodeServerConfig(guid: String): ProfileItem?
     fun decodeAffiliationInfo(guid: String): ServerAffiliationInfo?
 

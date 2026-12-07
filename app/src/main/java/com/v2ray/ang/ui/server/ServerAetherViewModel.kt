@@ -12,12 +12,14 @@ import com.v2ray.ang.core.AetherCoreManager
 import com.v2ray.ang.core.AetherExitNode
 import com.v2ray.ang.core.AetherIdentity
 import com.v2ray.ang.core.AetherIdentityManager
+import com.v2ray.ang.core.AetherRegistrationMode
 import com.v2ray.ang.core.AetherIdentityStatus
 import com.v2ray.ang.core.AetherScanResult
 import com.v2ray.ang.core.AetherRouteRefresh
 import com.v2ray.ang.core.AetherSpeedResult
 import com.v2ray.ang.core.AetherSpeedSettings
 import com.v2ray.ang.core.ExitNodeOutbound
+import com.v2ray.ang.core.ManagedConnectionPolicy
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.AetherProtocol
 import com.v2ray.ang.fmt.AetherFmt
@@ -93,6 +95,8 @@ internal data class AetherManualSpeedTest(
     val running: Boolean = false,
     val profile: ProfileItem? = null,
     val results: List<AetherSpeedResult> = emptyList(),
+    val registrationMode: AetherRegistrationMode? = null,
+    val registrationMissing: Boolean = false,
 )
 
 class ServerAetherViewModel(
@@ -103,6 +107,107 @@ class ServerAetherViewModel(
 
     private val _isCoreAvailable = MutableStateFlow(true)
     val isCoreAvailable: StateFlow<Boolean> = _isCoreAvailable.asStateFlow()
+
+    internal data class ManagedMasqueSni(
+        val revision: String?,
+        val panel: String?,
+        val automaticWinner: String?,
+        val hasCandidates: Boolean,
+    )
+
+    internal data class UserMasqueSniScan(val value: String, val revision: String?, val route: AetherScanResult?)
+
+    private val _managedMasqueSni = MutableStateFlow<ManagedMasqueSni?>(null)
+    internal val managedMasqueSni = _managedMasqueSni.asStateFlow()
+    private val _masqueSniScanning = MutableStateFlow(false)
+    internal val masqueSniScanning = _masqueSniScanning.asStateFlow()
+    private val _masqueSniResult = MutableStateFlow<UserMasqueSniScan?>(null)
+    internal val masqueSniResult = _masqueSniResult.asStateFlow()
+    private val _passingMasqueSni = MutableStateFlow<List<Pair<String, Long>>>(emptyList())
+    internal val passingMasqueSni = _passingMasqueSni.asStateFlow()
+
+    internal suspend fun syncManagedMasqueSni(profile: ProfileItem) {
+        if (!profile.aetherCommand.isNullOrBlank() || !AetherProtocol.fromString(profile.aetherProtocol).overMasque) return
+        try {
+            withContext(Dispatchers.IO) {
+                source.syncConnectionPolicy(profile.subscriptionId.orEmpty())
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            LogUtil.w(AppConfig.TAG, "Aether: could not refresh the editor's connection policy", HttpUtil.privateDownloadError(error))
+        }
+    }
+
+    internal suspend fun refreshManagedMasqueSni(profile: ProfileItem?) {
+        _managedMasqueSni.value = withContext(Dispatchers.IO) {
+            val stored = profile ?: return@withContext null
+            val policy = ManagedConnectionPolicy.read(stored.subscriptionId)
+            if (policy == null) {
+                return@withContext ManagedConnectionPolicy.unmanagedWinningMasqueSni(stored)
+                    ?.let { ManagedMasqueSni(null, null, it, false) }
+            }
+            ManagedMasqueSni(policy.panelMasqueSniRevision, policy.panelMasqueSni, policy.winningMasqueSni(stored),
+                policy.masqueSniCandidates(stored).isNotEmpty())
+        }
+    }
+
+    internal fun withManagedMasqueSni(profile: ProfileItem): ProfileItem {
+        if (!profile.aetherCommand.isNullOrBlank() || !AetherProtocol.fromString(profile.aetherProtocol).overMasque) return profile
+        val policy = _managedMasqueSni.value
+        val name = ManagedConnectionPolicy.userMasqueSniAt(profile, policy?.revision)
+            ?: policy?.automaticWinner ?: policy?.panel
+            ?: AppConfig.AETHER_MASQUE_SNI.takeIf { policy?.revision != null }
+        return name?.let { profile.copy(aetherMasqueSni = it) } ?: profile
+    }
+
+    internal fun scanMasqueSni(profile: ProfileItem, customNames: List<String>? = null) {
+        if (isBusy || _masqueSniScanning.value) return
+        _masqueSniScanning.value = true
+        _passingMasqueSni.value = emptyList()
+        viewModelScope.launch {
+            try {
+                if (customNames == null) syncManagedMasqueSni(profile)
+                val winner = withContext(Dispatchers.IO) {
+                    val policy = ManagedConnectionPolicy.read(profile.subscriptionId)
+                    val names = customNames ?: policy?.masqueSniCandidates(profile) ?: return@withContext null
+                    if (names.isEmpty()) return@withContext null
+                    val effective = ManagedConnectionPolicy.effectiveProfile(profile)
+                    val (result, passing) = source.scanMasqueSni(effective, names) ?: return@withContext null
+                    val winner = result.masqueSni
+                    val latest = ManagedConnectionPolicy.read(profile.subscriptionId)
+                    if (latest?.panelMasqueSniRevision != policy?.panelMasqueSniRevision ||
+                        winner != null && winner !in (customNames ?: latest?.masqueSniCandidates(profile).orEmpty())
+                    ) return@withContext null
+                    val route = result.takeIf {
+                        com.v2ray.ang.core.AetherRouteHistory.candidateOf(AetherCore.of(effective).arguments) == null
+                    }
+                    winner?.let { UserMasqueSniScan(it, policy?.panelMasqueSniRevision, route) } to passing
+                }
+                if (winner == null) toastError(R.string.aether_sni_scan_failed) else {
+                    _passingMasqueSni.value = winner.second
+                    _masqueSniResult.value = winner.first
+                    if (winner.first == null) toastError(R.string.aether_sni_scan_failed)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                LogUtil.w(AppConfig.TAG, "Aether: editor SNI scan failed", HttpUtil.privateDownloadError(error))
+                toastError(R.string.aether_sni_scan_failed)
+            } finally {
+                _masqueSniScanning.value = false
+            }
+        }
+    }
+
+    internal fun onMasqueSniResultHandled() {
+        _masqueSniResult.value = null
+    }
+
+    internal fun clearMasqueSniResults() {
+        _passingMasqueSni.value = emptyList()
+        onMasqueSniResultHandled()
+    }
 
     /** The Aether listen port the command of a profile is built on; the default until it is read from the settings. */
     private val _listenPort = MutableStateFlow(AppConfig.PORT_AETHER_SOCKS.toInt())
@@ -147,7 +252,7 @@ class ServerAetherViewModel(
     private var reportedIdentity: AetherIdentityStatus? = null
 
     private val isBusy: Boolean
-        get() = _scanState.value == AetherScanState.Scanning || _speedTest.value.running
+        get() = _scanState.value == AetherScanState.Scanning || _speedTest.value.running || _masqueSniScanning.value
 
     init {
         viewModelScope.launch { _isCoreAvailable.value = source.isCoreAvailable() }
@@ -184,16 +289,28 @@ class ServerAetherViewModel(
         _speedTest.value = state.copy(settings = settings)
     }
 
+    internal fun setSpeedTestRegistration(mode: AetherRegistrationMode?) {
+        _speedTest.update { state ->
+            if (state.running || state.registrationMode == mode) state
+            else state.copy(registrationMode = mode, profile = null, results = emptyList(), registrationMissing = false)
+        }
+    }
+
     internal fun runSpeedTest(profile: ProfileItem) {
         val state = _speedTest.value
         if (!state.visible || isBusy) return
-        _speedTest.value = state.copy(running = true, profile = null, results = emptyList())
+        val testProfile = withManagedMasqueSni(profile)
+        _speedTest.value = state.copy(running = true, profile = null, results = emptyList(), registrationMissing = false)
         speedTestJob = viewModelScope.launch {
             try {
                 val results = withContext(Dispatchers.IO) {
-                    AetherRouteRefresh.testProfile(getApplication<Application>(), profile, state.settings, allowScanFallback = true)
+                    val context = getApplication<Application>()
+                    val registration = state.registrationMode
+                    if (registration == null) {
+                        AetherRouteRefresh.testProfile(context, testProfile, state.settings, allowScanFallback = true)
+                    } else AetherRouteRefresh.testRegisteredProfile(context, testProfile, state.settings, registration)
                 }
-                _speedTest.update { it.copy(profile = profile, results = results) }
+                _speedTest.update { it.copy(profile = profile, results = results.orEmpty(), registrationMissing = results == null) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
@@ -254,7 +371,7 @@ class ServerAetherViewModel(
                     }
                 }
                 append(Log.INFO, AetherLogText.Resource(R.string.aether_log_scan_started))
-                val result = source.scanMany(profile, ::appendOutput) { _scanEndpoints.value = it.toList() }
+                val result = source.scanMany(withManagedMasqueSni(profile), ::appendOutput) { _scanEndpoints.value = it.toList() }
                 result?.let { _scanEndpoints.value = it.candidates.ifEmpty { listOf(com.v2ray.ang.core.AetherScanner.encode(it)) } }
                 _scanState.value = result?.let(AetherScanState::Found) ?: AetherScanState.NotFound
                 append(if (result == null) Log.WARN else Log.INFO, scanOutcome(result))

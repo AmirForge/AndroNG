@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_experiment_title">MASQUE নিবন্ধন তুলনা করুন</string>
+    <string name="aether_experiment_hint">প্রতিটি পরীক্ষা একটি ডিভাইস নিবন্ধন করে ও তার কী আলাদা রাখে। ঠিকানাগুলি নিবন্ধন API থেকে আসে।</string>
+    <string name="aether_experiment_warp_plus">WARP+</string>
+    <string name="aether_experiment_license">WARP+ লাইসেন্স কী</string>
+    <string name="aether_experiment_zero_trust">Zero Trust</string>
+    <string name="aether_experiment_team">দলের নাম</string>
+    <string name="aether_experiment_open_login">দলের সাইন-ইন খুলুন</string>
+    <string name="aether_experiment_token">নিবন্ধন টোকেন (token= এর পরের মান)</string>
+    <string name="aether_experiment_register">নিবন্ধন ও ঠিকানা পরীক্ষা</string>
+    <string name="aether_experiment_running">নিবন্ধন চলছে…</string>
+    <string name="aether_experiment_failed">নিবন্ধন সম্পূর্ণ হয়নি। শংসাপত্র ও নেটওয়ার্ক পরীক্ষা করুন।</string>
+    <string name="aether_experiment_not_reported">জানানো হয়নি</string>
+    <string name="aether_experiment_account">অ্যাকাউন্টের ধরন: %1$s</string>
+    <string name="aether_experiment_ipv4">প্রাপ্ত IPv4: %1$s</string>
+    <string name="aether_experiment_ipv6">প্রাপ্ত IPv6: %1$s</string>
+    <string name="aether_experiment_ordinary">সাধারণ WARP</string>
+    <string name="aether_experiment_scan_identity">পরীক্ষার জন্য অ্যাকাউন্ট</string>
+    <string name="aether_experiment_scan_reported">নিবন্ধনের ফেরত দেওয়া ঠিকানাগুলি তার সংরক্ষিত MASQUE কী দিয়ে পরীক্ষা করা হয়।</string>
+    <string name="aether_experiment_scan_missing">আগে WARP কী পাতায় এই অ্যাকাউন্টটি নিবন্ধন করুন।</string>
+</resources>

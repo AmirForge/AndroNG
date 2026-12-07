@@ -150,7 +150,7 @@ class MainViewModelAetherAutoConnectTest {
         whenever(source.getSubscriptions()).thenReturn(listOf(SubscriptionCache(group, SubscriptionItem())))
         whenever(source.getServerGuidList(group)).thenReturn(listOf("a"))
         whenever(source.markHomeCoachSeen()).thenReturn(true)
-        whenever(quick.needsKeys("a")).thenReturn(false)
+        whenever(quick.needsPreparation("a")).thenReturn(false)
 
         viewModel = MainViewModel(mock<Application>(), source, quick)
         val guide = withTimeout(5_000) {
@@ -171,12 +171,12 @@ class MainViewModelAetherAutoConnectTest {
     @Test
     fun `toolbar batch refresh covers the selected group clears stale tests and never auto connects`() = runBlocking {
         whenever(source.getServerGuidList(AppConfig.DEFAULT_SUBSCRIPTION_ID)).thenReturn(listOf("a", "b"))
-        whenever(quick.refreshAll(any(), eq(AetherScanMode.BALANCED), eq(false), any<Long>(), any()))
+        whenever(quick.refreshAll(any(), eq(AetherScanMode.BALANCED), eq(false), any<Long>(), eq(false), any()))
             .thenReturn(QuickAetherProfile.RefreshResult(listOf("a", "b")))
         assertFalse(viewModel.uiState.value.refreshingAllEndpoints)
         viewModel.onAction(MainAction.RefreshAllAetherEndpoints)
         awaitIdle()
-        verify(quick).refreshAll(eq(listOf("a", "b")), eq(AetherScanMode.BALANCED), eq(false), any<Long>(), any())
+        verify(quick).refreshAll(eq(listOf("a", "b")), eq(AetherScanMode.BALANCED), eq(false), any<Long>(), eq(false), any())
         verify(source).clearAllTestDelayResults(eq(listOf("a", "b")))
         assertFalse(viewModel.uiState.value.refreshingAllEndpoints)
         assertNull(viewModel.uiState.value.aetherConnectionRequest)
@@ -186,13 +186,13 @@ class MainViewModelAetherAutoConnectTest {
 
     @Test
     fun `toolbar refresh errors and cancellation clear progress without reporting success`() = runBlocking {
-        whenever(quick.refreshAll(any(), eq(AetherScanMode.BALANCED), eq(false), any<Long>(), any()))
+        whenever(quick.refreshAll(any(), eq(AetherScanMode.BALANCED), eq(false), any<Long>(), eq(false), any()))
             .thenReturn(QuickAetherProfile.RefreshResult(emptyList(), R.string.aether_scan_failed))
         viewModel.onAction(MainAction.RefreshAllAetherEndpoints)
         awaitIdle()
         verify(viewModel).toastError(eq(R.string.aether_scan_failed))
         verify(source, never()).clearAllTestDelayResults(any())
-        whenever(quick.refreshAll(any(), eq(AetherScanMode.BALANCED), eq(false), any<Long>(), any()))
+        whenever(quick.refreshAll(any(), eq(AetherScanMode.BALANCED), eq(false), any<Long>(), eq(false), any()))
             .thenAnswer { throw kotlinx.coroutines.CancellationException("stopped") }
         viewModel.onAction(MainAction.RefreshAllAetherEndpoints)
         awaitIdle()

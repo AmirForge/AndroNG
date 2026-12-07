@@ -10,6 +10,7 @@ import com.v2ray.ang.AppConfig.GEOIP_PRIVATE
 import com.v2ray.ang.AppConfig.GEOSITE_PRIVATE
 import com.v2ray.ang.AppConfig.TAG_DIRECT
 import com.v2ray.ang.AppConfig.VPN
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.core.AetherCoreManager
 import com.v2ray.ang.dto.ByName
 import com.v2ray.ang.dto.V2rayConfig
@@ -39,6 +40,9 @@ object SettingsManager {
 
     fun initApp(context: Context) {
         ensureDefaultSettings()
+        if (BuildConfig.DEBUG && !MmkvManager.applyDebugVpnSettings()) {
+            LogUtil.w(AppConfig.TAG, "Could not apply the debug VPN settings")
+        }
         if (!MmkvManager.migrateMuxDefaults()) {
             LogUtil.w(AppConfig.TAG, "Could not apply the Mux settings migration")
         }
@@ -612,6 +616,9 @@ object SettingsManager {
         ensureDefaultValue(AppConfig.PREF_SOCKS_PORT, AppConfig.PORT_SOCKS)
         ensureDefaultValue(AppConfig.PREF_AETHER_LISTEN_PORT, AppConfig.PORT_AETHER_SOCKS)
         ensureDefaultValue(AppConfig.PREF_REMOTE_DNS, AppConfig.DNS_PROXY)
+        if (MmkvManager.decodeSettingsString(AppConfig.PREF_REMOTE_DNS) == "https://8.8.8.8/dns-query") {
+            MmkvManager.encodeSettings(AppConfig.PREF_REMOTE_DNS, AppConfig.DNS_PROXY)
+        }
         ensureDefaultValue(AppConfig.PREF_DOMESTIC_DNS, AppConfig.DNS_DIRECT)
         val savedDelayTestUrl = MmkvManager.decodeSettingsString(AppConfig.PREF_DELAY_TEST_URL)
         val delayTestUrl = resolveDelayTestUrl(savedDelayTestUrl)

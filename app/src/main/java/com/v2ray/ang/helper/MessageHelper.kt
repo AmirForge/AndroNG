@@ -66,10 +66,11 @@ object MessageHelper {
         onResult: (handled: Boolean) -> Unit,
     ) = sendOrderedServiceMessage(ctx, what, content) { handled, _ -> onResult(handled) }
 
-    internal suspend fun queryAetherActiveEndpoint(ctx: Context, guid: String): String? =
+    internal suspend fun queryAetherActiveEndpoint(ctx: Context, guid: String, sni: Boolean = false): String? =
         withTimeoutOrNull(1_500L) {
             suspendCancellableCoroutine { continuation ->
-                sendOrderedServiceMessage(ctx, AppConfig.MSG_AETHER_ACTIVE_ENDPOINT, guid) { handled, endpoint ->
+                val request = if (sni) AppConfig.MSG_AETHER_ACTIVE_SNI else AppConfig.MSG_AETHER_ACTIVE_ENDPOINT
+                sendOrderedServiceMessage(ctx, request, guid) { handled, endpoint ->
                     if (continuation.isActive) continuation.resume(endpoint?.takeIf { handled })
                 }
             }

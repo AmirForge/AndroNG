@@ -1,5 +1,6 @@
 package com.v2ray.ang.core
 
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.AetherEndpoint
 import com.v2ray.ang.dto.AetherRange
 import com.v2ray.ang.dto.ByName
@@ -28,7 +29,13 @@ internal data class ManagedConnectionPolicy(
     val settledTestId: Long,
     val receivedAt: Long,
     val result: String,
+    val masqueSniRevision: String? = null,
+    val retainedMasqueSni: String? = null,
 ) {
+    val panelMasqueSni: String?
+        get() = settings["configMasqueSni"]?.takeIf(AetherFmt::isMasqueSni)
+    val panelMasqueSniRevision: String?
+        get() = masqueSniRevision ?: revision.takeIf { panelMasqueSni != null }
     val pendingTest: Boolean get() = testId > settledTestId
     val endpointCount: Int? get() = settings["endpointCount"]?.toIntOrNull()?.takeIf { it in 1..50 }
 
@@ -39,6 +46,59 @@ internal data class ManagedConnectionPolicy(
 
     fun endpointCount(prefix: String): Int? =
         number(prefix + "EndpointCount", 1..50) ?: endpointCount
+
+    fun masqueSniCandidates(local: ProfileItem, scheduled: Boolean = false): List<String> {
+        if (!usesManagedMasqueSni(local)) return emptyList()
+        val list = settings["autoMasqueSniCandidates"].takeIf { scheduled } ?: settings["configMasqueSniCandidates"]
+        return parseMasqueSniList(list.orEmpty())
+    }
+
+    fun masqueSni(local: ProfileItem): String? {
+        if (!usesManagedMasqueSni(local)) return null
+        return userMasqueSni(local) ?: winningMasqueSni(local) ?: panelMasqueSni
+            ?: retainedMasqueSni
+            ?: AppConfig.AETHER_MASQUE_SNI.takeIf { panelMasqueSniRevision != null }
+    }
+
+    fun winningMasqueSni(local: ProfileItem): String? =
+        local.aetherTestedMasqueSni?.takeIf {
+            usesManagedMasqueSni(local) && local.aetherTestedMasqueSniRevision == panelMasqueSniRevision &&
+                AetherFmt.isMasqueSni(it) &&
+                (local.aetherSharedMasqueSni || it in verifiedMasqueSniCandidates(local))
+        }
+
+    fun userMasqueSni(local: ProfileItem): String? =
+        userMasqueSniAt(local, panelMasqueSniRevision)
+
+    fun automaticMasqueSniCandidates(local: ProfileItem, scheduled: Boolean = false): List<String> =
+        if (userMasqueSni(local) == null) masqueSniCandidates(local, scheduled) else emptyList()
+
+    fun verifiedMasqueSniCandidates(local: ProfileItem): List<String> =
+        (masqueSniCandidates(local, scheduled = true) + masqueSniCandidates(local)).distinct()
+
+    fun registration(local: AetherKeysSettings): AetherKeysSettings {
+        val updated = local.copy(
+            enrollAddress = settings["configEnrollAddress"] ?: local.enrollAddress,
+            apiSni = settings["configEnrollSni"] ?: local.apiSni,
+            apiHost = settings["configEnrollHost"] ?: local.apiHost,
+            fragment = flag("configEnrollFragment") ?: local.fragment,
+            fragmentSize = settings["configEnrollFragmentSize"] ?: local.fragmentSize,
+            fragmentDelay = settings["configEnrollFragmentDelay"] ?: local.fragmentDelay,
+        )
+        return updated.takeIf { AetherKeys.problem(it) == null } ?: local
+    }
+
+    fun tlsArguments(arguments: List<String>, field: String): List<String> {
+        val extra = settings[field]?.trim()?.split(Regex("\\s+")).orEmpty()
+        if (extra.isEmpty() || extra.any { it !in managedTlsSwitches }) return arguments
+        return arguments + extra.distinct().filterNot { it in arguments }
+    }
+
+    internal fun withPreviousMasqueSni(previous: ManagedConnectionPolicy): ManagedConnectionPolicy =
+        copy(
+            masqueSniRevision = if (panelMasqueSni == previous.panelMasqueSni) previous.panelMasqueSniRevision else revision,
+            retainedMasqueSni = if (panelMasqueSni == null) previous.panelMasqueSni ?: previous.retainedMasqueSni else null,
+        )
 
     fun profile(local: ProfileItem): ProfileItem {
         if (local.configType != EConfigType.AETHER || !local.aetherCommand.isNullOrBlank()) return local
@@ -59,7 +119,7 @@ internal data class ManagedConnectionPolicy(
             aetherScanNetwork = settings["configScanNetwork"]?.let { if (it == "auto") "tcp+udp" else it } ?: local.aetherScanNetwork,
             aetherScanMode = settings["configScanMode"] ?: local.aetherScanMode,
             aetherEndpointCount = number("configEndpointCount", 1..50) ?: local.aetherEndpointCount,
-            aetherMasqueSni = settings["configMasqueSni"]?.takeIf(AetherFmt::isMasqueSni) ?: local.aetherMasqueSni,
+            aetherMasqueSni = masqueSni(local) ?: local.aetherMasqueSni,
             aetherDns = settings["configDns"] ?: local.aetherDns,
             aetherExitLoc = settings["configExitLocation"] ?: local.aetherExitLoc,
             aetherExitNode = settings["configExitNode"]?.takeIf { AetherExit.nodeProfile(it) is ByName.One } ?: local.aetherExitNode,
@@ -113,10 +173,23 @@ internal data class ManagedConnectionPolicy(
     fun save(group: String): Boolean = MmkvManager.encodeSettings(
         key(group), JSONObject().put("revision", revision).put("settings", JSONObject(settings))
             .put("testId", testId).put("settledTestId", settledTestId).put("receivedAt", receivedAt)
-            .put("result", result).toString(),
+            .put("result", result).put("masqueSniRevision", panelMasqueSniRevision)
+            .put("retainedMasqueSni", retainedMasqueSni).toString(),
     )
 
     companion object {
+        fun parseMasqueSniList(value: String): List<String> =
+            value.split(',', ' ', '\n', '\r', '\t')
+                .map { it.trim().removeSuffix(".").lowercase() }
+                .filter { '.' in it && AetherFmt.isMasqueSni(it) }.distinct()
+
+        private val managedTlsSwitches = setOf(
+            "--fragment", "--enable-ech-grease", "--disable-session-ticket", "--disable-extension-permutation",
+            "--disable-ocsp-stapling", "--disable-sct",
+        )
+
+        fun selectedPolicy(): ManagedConnectionPolicy? =
+            runCatching { read(MmkvManager.getSelectServer()?.let(MmkvManager::decodeServerConfig)?.subscriptionId) }.getOrNull()
         private val speedFields = mapOf(
             AetherSpeedSettings.Field.DOWNLOAD to "downloadKb",
             AetherSpeedSettings.Field.UPLOAD to "uploadKb",
@@ -137,6 +210,7 @@ internal data class ManagedConnectionPolicy(
                 (speedFields.values + "endpointCount").map { prefix + it.replaceFirstChar { initial -> initial.uppercaseChar() } }
             } + setOf(
                 "autoIpv6Only", "autoCompareActive", "autoPrepareAheadSeconds", "autoReserveSeconds", "autoCleanupSeconds",
+                "autoInstagramReelUrl", "autoMasqueSniCandidates",
                 "lightningEnabled", "lightningRenewKeys", "cardEnabled", "notificationEnabled",
                 "ranking", "refreshKeepOnTie", "refreshAllowEmergency", "emergencyPingMs", "refreshValidationSeconds",
                 "refreshBaselineRetries", "refreshConfirmDownloadKb",
@@ -148,24 +222,47 @@ internal data class ManagedConnectionPolicy(
 
         private fun key(group: String) = "managed_connection_policy_v1:$group"
 
-        fun effectiveProfile(profile: ProfileItem): ProfileItem =
-            if (profile.configType == EConfigType.AETHER) read(profile.subscriptionId)?.profile(profile) ?: profile else profile
+        private fun usesManagedMasqueSni(local: ProfileItem): Boolean =
+            local.configType == EConfigType.AETHER && local.aetherCommand.isNullOrBlank() &&
+                AetherProtocol.fromString(local.aetherProtocol).overMasque
+
+        fun userMasqueSniAt(local: ProfileItem, revision: String?): String? =
+            local.aetherUserMasqueSni?.takeIf {
+                usesManagedMasqueSni(local) && local.aetherUserMasqueSniRevision == revision && AetherFmt.isMasqueSni(it)
+            }
+
+        fun effectiveProfile(profile: ProfileItem): ProfileItem {
+            if (profile.configType != EConfigType.AETHER) return profile
+            return read(profile.subscriptionId)?.profile(profile)
+                ?: (userMasqueSniAt(profile, null) ?: unmanagedWinningMasqueSni(profile))
+                    ?.let { profile.copy(aetherMasqueSni = it) } ?: profile
+        }
+
+        fun unmanagedWinningMasqueSni(profile: ProfileItem): String? =
+            profile.aetherTestedMasqueSni?.takeIf {
+                usesManagedMasqueSni(profile) && profile.aetherSharedMasqueSni &&
+                    profile.aetherTestedMasqueSniRevision == null && AetherFmt.isMasqueSni(it)
+            }
 
         fun read(group: String?): ManagedConnectionPolicy? = runCatching {
             val raw = MmkvManager.decodeSettingsString(key(group.orEmpty())) ?: return null
             val data = JSONObject(raw)
             decode(data, data.optLong("settledTestId"), data.optLong("receivedAt"), data.optString("result"))
+                ?.copy(
+                    masqueSniRevision = data.optString("masqueSniRevision").takeIf { it.isNotBlank() },
+                    retainedMasqueSni = data.optString("retainedMasqueSni").takeIf(AetherFmt::isMasqueSni),
+                )
         }.getOrNull()
 
         fun receive(data: JSONObject, previous: ManagedConnectionPolicy?, now: Long): ManagedConnectionPolicy? {
             val decoded = decode(data, previous?.settledTestId ?: 0, now, "received") ?: return null
             if (previous == null) return decoded
-            if (decoded.revision == previous.revision) {
-                return previous.copy(settings = decoded.settings, testId = decoded.testId)
-            }
             val incoming = decoded.revision.split('.').map { it.toLongOrNull() ?: return null }
             val cached = previous.revision.split('.').map { it.toLongOrNull() ?: return decoded }
-            return if (incoming.indices.any { incoming[it] < cached[it] }) previous else decoded
+            if (incoming.indices.any { incoming[it] < cached[it] }) return previous
+            val received = if (decoded.revision == previous.revision) previous.copy(settings = decoded.settings, testId = decoded.testId)
+                else decoded
+            return received.withPreviousMasqueSni(previous)
         }
 
         private fun decode(data: JSONObject, settled: Long, receivedAt: Long, result: String): ManagedConnectionPolicy? {

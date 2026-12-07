@@ -65,6 +65,7 @@ class QuickAetherProfile internal constructor(
     private val storeBatchRefreshed: (Map<String, Pair<ProfileItem, ProfileItem>>) -> Boolean = MmkvManager::updateAetherEndpoints,
     private val prepareProfileActionNetwork: suspend () -> Boolean = prepareScanNetwork,
     private val prepareStartupNetwork: suspend () -> Boolean = { true },
+    private val prepareManagedRadarNetwork: suspend () -> Boolean = prepareStartupNetwork,
 ) {
     constructor(context: Context, allowVpnDisconnect: Boolean = true) : this(
         AetherKeysRepository(context),
@@ -73,6 +74,7 @@ class QuickAetherProfile internal constructor(
         prepareScanNetwork = { AetherScanner.prepareNetwork(context, allowVpnDisconnect) },
         prepareProfileActionNetwork = { AetherScanner.prepareNetwork(context, allowVpnDisconnect, stopOwnService = true) },
         prepareStartupNetwork = { AetherScanner.prepareNetwork(context, allowVpnDisconnect = false) },
+        prepareManagedRadarNetwork = { AetherRouteRefresh.directNetwork(context) != null },
     )
 
     companion object {
@@ -110,10 +112,12 @@ class QuickAetherProfile internal constructor(
         val original = withContext(Dispatchers.IO) { profiles.loadProfile(guid) } ?: return R.string.toast_failure
         if (!canRefresh(original)) return R.string.toast_failure
         val policy = ManagedConnectionPolicy.read(original.subscriptionId)
+        val usesSniRace = policy?.masqueSniCandidates(original).orEmpty().isNotEmpty()
         if (policy?.flag(if (rebuild) "lightningEnabled" else "cardEnabled") == false) return R.string.aether_card_route_kept
         fun remainingMs() = AetherSpeedSettings.superTurbo.cycleTimeoutMs -
             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos)
         suspend fun preparationError(): Int = when {
+            usesSniRace -> if (prepareStartupNetwork()) 0 else R.string.aether_scan_disconnect_vpn
             !prepareProfileActionNetwork() -> R.string.aether_scan_disconnect_vpn
             !awaitProfileScanReady(original) -> R.string.aether_scan_blocked
             else -> 0
@@ -129,7 +133,7 @@ class QuickAetherProfile internal constructor(
         onProgress(R.string.aether_import_progress_working)
         val updated = original.copy()
         if (rebuild) {
-            if (policy?.flag("lightningRenewKeys") != false) {
+            if (policy?.flag("lightningRenewKeys") != false && (!usesSniRace || editor.activeSession() == null)) {
                 val keyKind = keyKindFor(original) ?: return R.string.toast_failure
                 renewKeys(keyKind, onProgress)?.let { return it }
             }
@@ -144,7 +148,9 @@ class QuickAetherProfile internal constructor(
         else withTimeoutOrNull(remainingMs()) {
             editor.scanForCardRefresh(updated, (remainingMs() - 250L).coerceAtLeast(0L))
         }
-        if (result == null) return R.string.aether_scan_failed
+        if (result == null) {
+            return R.string.aether_scan_failed
+        }
         AetherScanner.applyScan(updated, result)
         // A verified route can still be selected if the cycle ends before three routes pass.
         onProgress(R.string.aether_progress_saving)
@@ -298,6 +304,27 @@ class QuickAetherProfile internal constructor(
             storeRefreshed(guid, original, updated)
         }
 
+    internal suspend fun reuseProEndpoints(staged: Set<String>, existing: List<String>, ipv6Only: Boolean) =
+        withContext(Dispatchers.IO) {
+            val storedRoutes = (existing.toSet() - staged).mapNotNull { guid ->
+                val donor = profiles.loadProfile(guid)?.takeIf { canRefresh(it) && hasEndpoint(it) } ?: return@mapNotNull null
+                val configured = ManagedConnectionPolicy.effectiveProfile(donor)
+                val route = AetherRouteHistory.candidateOf(AetherCoreManager.buildArguments(configured, 0))
+                    ?.takeIf { it.matchesEndpointFamily(ipv6Only) } ?: return@mapNotNull null
+                configured to route
+            }
+            if (storedRoutes.isEmpty()) return@withContext
+            for (guid in staged) {
+                currentCoroutineContext().ensureActive()
+                val profile = profiles.loadProfile(guid)?.takeIf { canRefresh(it) && !hasEndpoint(it) } ?: continue
+                val target = AetherRouteRefresh.forEndpointScan(ManagedConnectionPolicy.effectiveProfile(profile), ipv6Only)
+                val route = storedRoutes.firstOrNull { (source, route) ->
+                    AetherRouteRefresh.canShareEndpoint(source, target, route)
+                }?.second ?: continue
+                storeRefreshed(guid, profile, profile.copy().also { AetherScanner.applyScan(it, route) })
+            }
+        }
+
     private fun homeSetupRoute(profile: ProfileItem, routes: List<AetherScanResult>): AetherScanResult? {
         if (routes.isEmpty() || !canRefresh(profile) || AetherProtocol.fromString(profile.aetherProtocol) != AetherProtocol.MASQUE) {
             return null
@@ -411,47 +438,99 @@ class QuickAetherProfile internal constructor(
     internal suspend fun refreshAll(guids: List<String>, onProgress: (Int) -> Unit): RefreshResult =
         refreshAll(guids, AetherScanMode.BALANCED, onProgress = onProgress)
 
-    /** Each protocol shares one scan pool and the scanner's deadline. */
+    /** Radar tests one route and publishes the winner to compatible cards. */
     internal suspend fun refreshAll(
         guids: List<String>, mode: AetherScanMode, ipv6Only: Boolean = false,
-        startedNanos: Long = System.nanoTime(), onProgress: (Int) -> Unit,
+        startedNanos: Long = System.nanoTime(), keepConnection: Boolean = false, onProgress: (Int) -> Unit,
+    ): RefreshResult = refreshBatch(
+        guids, mode, ipv6Only, startedNanos, if (keepConnection) prepareManagedRadarNetwork else prepareScanNetwork, onProgress = onProgress,
+    )
+
+    internal suspend fun refreshActivatedPro(guids: Set<String>, ipv6Only: Boolean): RefreshResult =
+        refreshBatch(guids.toList(), AetherScanMode.TURBO, ipv6Only, System.nanoTime(), prepareStartupNetwork) {}
+
+    internal suspend fun refreshManagedRadar(guids: List<String>, mode: AetherScanMode, ipv6Only: Boolean): RefreshResult =
+        refreshBatch(guids, mode, ipv6Only, System.nanoTime(), prepareManagedRadarNetwork, verifiedOnly = true) {}
+
+    private suspend fun refreshBatch(
+        guids: List<String>, mode: AetherScanMode, ipv6Only: Boolean, startedNanos: Long,
+        prepareNetwork: suspend () -> Boolean, verifiedOnly: Boolean = false, onProgress: (Int) -> Unit,
     ): RefreshResult = coroutineScope {
         val originals = withContext(Dispatchers.IO) {
             guids.distinct().mapNotNull { guid -> profiles.loadProfile(guid)?.takeIf(::canRefresh)?.let { guid to it } }.toMap()
         }
         if (originals.isEmpty()) return@coroutineScope RefreshResult(emptyList(), R.string.aether_refresh_none)
-        val radarBudgetMs = AetherSpeedSettings.radarTimeoutMs(mode)
+        val startingSniRevisions = if (mode == AetherScanMode.IRONCLAD) {
+            originals.values.map { it.subscriptionId }.distinct().associateWith {
+                ManagedConnectionPolicy.read(it)?.panelMasqueSniRevision
+            }
+        } else emptyMap()
+        val representative = if (mode == AetherScanMode.IRONCLAD) {
+            originals.entries.firstOrNull { (_, profile) ->
+                ManagedConnectionPolicy.read(profile.subscriptionId)?.verifiedMasqueSniCandidates(profile).orEmpty().isNotEmpty()
+            } ?: originals.entries.first()
+        } else originals.entries.first()
+        val sourcePolicy = ManagedConnectionPolicy.read(representative.value.subscriptionId)
+        val scanMode = if (mode == AetherScanMode.BALANCED &&
+            sourcePolicy?.masqueSniCandidates(representative.value).orEmpty().isNotEmpty())
+            AetherScanMode.TURBO else mode
+        val radarBudgetMs = AetherSpeedSettings.radarTimeoutMs(scanMode)
         val prepared = if (radarBudgetMs != null) {
             val remaining = radarBudgetMs - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos)
-            withTimeoutOrNull(remaining) { prepareScanNetwork() }
-                ?: return@coroutineScope RefreshResult(emptyList())
-        } else prepareScanNetwork()
+            withTimeoutOrNull(remaining) { prepareNetwork() }
+                ?: return@coroutineScope RefreshResult(emptyList(), R.string.aether_scan_disconnect_vpn.takeIf { verifiedOnly })
+        } else prepareNetwork()
         if (!prepared) return@coroutineScope RefreshResult(emptyList(), R.string.aether_scan_disconnect_vpn)
         onProgress(R.string.aether_import_progress_working)
         if (radarBudgetMs != null) {
-            val verified = mode == AetherScanMode.IRONCLAD
-            val saved = mutableListOf<String>()
-            val budgetMs = minOf(radarBudgetMs, editor.radarBudgetMs(originals.values.first(), verified))
-            val groups = originals.entries.groupBy { (_, original) ->
-                val effective = ManagedConnectionPolicy.effectiveProfile(original)
-                RadarScanGroup(
-                    scanGroup(AetherRouteRefresh.forEndpointScan(effective, ipv6Only)),
-                    original.subscriptionId, effective.aetherOutrole, effective.aetherEmbeddedOutrole,
-                )
+            val verified = scanMode == AetherScanMode.IRONCLAD
+            val (representativeGuid, scanProfile) = representative
+            val remaining = radarBudgetMs - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos)
+            val budget = minOf(remaining, editor.radarBudgetMs(scanProfile, verified))
+            if (verifiedOnly && budget <= 250) {
+                return@coroutineScope RefreshResult(emptyList(), R.string.aether_scan_disconnect_vpn)
             }
-            for (members in groups.values) {
-                val remaining = budgetMs - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos)
-                if (remaining <= 250) break
-                val route = withTimeoutOrNull(remaining) {
-                    editor.scanFromRadar(members.first().value, verified, ipv6Only, remaining - 250)
-                } ?: continue
-                val updates = members.associate { (guid, original) ->
-                    val updated = original.copy().also { AetherScanner.applyScan(it, route) }
-                    guid to (original to updated)
+            val scanned = if (verifiedOnly) {
+                val attempt = withTimeoutOrNull(budget) {
+                    Result.success(editor.scanVerifiedFromRadar(scanProfile, verified, ipv6Only, budget - 250))
+                } ?: return@coroutineScope RefreshResult(emptyList(), R.string.aether_scan_disconnect_vpn)
+                attempt.getOrNull()
+            } else if (budget > 250) withTimeoutOrNull(budget) {
+                editor.scanFromRadar(scanProfile, verified, ipv6Only, budget - 250)
+            } else null
+            val route = scanned
+                ?: if (verifiedOnly) null else AetherRouteRefresh.savedAlternatives(
+                ManagedConnectionPolicy.effectiveProfile(scanProfile), ipv6Only,
+            ).randomOrNull()
+            if (route == null) return@coroutineScope if (verifiedOnly) RefreshResult(emptyList(), null, originals.keys.toList())
+                else RefreshResult(originals.keys.toList())
+            val source = ManagedConnectionPolicy.effectiveProfile(scanProfile)
+            val updates = originals.mapNotNull { (guid, original) ->
+                val targetPolicy = ManagedConnectionPolicy.read(original.subscriptionId)
+                val targetNames = targetPolicy?.automaticMasqueSniCandidates(original).orEmpty()
+                val target = AetherRouteRefresh.forEndpointScan(ManagedConnectionPolicy.effectiveProfile(original), ipv6Only)
+                if (guid != representativeGuid && !AetherRouteRefresh.canShareEndpoint(source, target, route)) return@mapNotNull null
+                val updated = original.copy().also {
+                    val verifiedScan = mode == AetherScanMode.IRONCLAD
+                    val sharedWinner = route.masqueSni != null && verifiedScan &&
+                        startingSniRevisions[original.subscriptionId] == targetPolicy?.panelMasqueSniRevision
+                    val applied = if (sharedWinner || !verifiedScan && route.masqueSni in targetNames) {
+                        route.copy(masqueSniRevision = targetPolicy?.panelMasqueSniRevision, sharedMasqueSni = sharedWinner)
+                    } else {
+                        route.copy(
+                            masqueSni = original.aetherTestedMasqueSni,
+                            masqueSniRevision = original.aetherTestedMasqueSniRevision,
+                            sharedMasqueSni = original.aetherSharedMasqueSni,
+                        )
+                    }
+                    AetherScanner.applyScan(it, applied, replaceUserSni = sharedWinner)
                 }
-                if (withContext(Dispatchers.IO) { storeBatchRefreshed(updates) }) saved += updates.keys
-            }
-            return@coroutineScope RefreshResult(saved, null, (originals.keys - saved.toSet()).toList())
+                guid to (original to updated)
+            }.toMap()
+            val committed = withContext(Dispatchers.IO) { storeBatchRefreshed(updates) }
+            val saved = if (!committed) emptyList() else if (verifiedOnly) updates.keys.toList() else originals.keys.toList()
+            return@coroutineScope RefreshResult(saved, R.string.toast_failure.takeIf { verifiedOnly && !committed },
+                (originals.keys - saved.toSet()).toList())
         }
         val groups = originals.entries.groupBy { referenceKey(it.value) }
         val session = editor.activeSession()
@@ -529,15 +608,6 @@ class QuickAetherProfile internal constructor(
 
     private fun requiredKeys(profile: ProfileItem): List<String> =
         AetherIdentityManager.filesNeededBy(AetherCoreManager.buildArguments(profile, 0, scan = true))
-
-    // OutRule, names, group IDs and old endpoints do not affect the WARP scan. Native arguments,
-    // carrier selection and the outbound path do; never share a result across those boundaries.
-    private data class RadarScanGroup(
-        val scan: ScanGroup,
-        val subscriptionId: String,
-        val outrole: String?,
-        val embeddedOutrole: ProfileItem?,
-    )
 
     private data class ScanGroup(val arguments: Set<List<String>>, val exit: AetherExit)
 

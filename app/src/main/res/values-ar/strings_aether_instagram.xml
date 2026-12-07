@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_speed_instagram_pass">نجح اختبار CDN لإنستغرام (+١)</string>
+    <string name="aether_speed_instagram_fail">فشل اختبار CDN لإنستغرام</string>
+    <string name="aether_speed_instagram_skipped">لم يُختبر CDN لإنستغرام</string>
+</resources>

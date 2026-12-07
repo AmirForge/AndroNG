@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -26,12 +28,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,9 +47,12 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.v2ray.ang.R
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.core.AetherExitNode
 import com.v2ray.ang.core.AetherKeys
 import com.v2ray.ang.core.AetherKeysSettings
+import com.v2ray.ang.core.AetherRegistrationExperiment
+import com.v2ray.ang.core.AetherRegistrationMode
 import com.v2ray.ang.enums.AetherFingerprint
 import com.v2ray.ang.enums.AetherKeyKind
 import com.v2ray.ang.extension.toastError
@@ -120,6 +130,9 @@ class ServerAetherKeysActivity : BaseComponentActivity() {
                     .padding(bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (BuildConfig.DEBUG && isCoreAvailable) {
+                    RegistrationExperiments(enabled = !isRenewing)
+                }
                 // Shown once the settings are read, so that nothing typed before is overwritten by them.
                 if (settings != null) {
                     KeysForm(settings, exitNodes, isCoreAvailable, isRenewing, session)
@@ -127,6 +140,92 @@ class ServerAetherKeysActivity : BaseComponentActivity() {
                 AetherLogPanel(entries = log, emptyText = R.string.aether_keys_log_empty)
                 NavigationBarsSpacer()
             }
+        }
+    }
+
+    @Composable
+    private fun RegistrationExperiments(enabled: Boolean) {
+        val states by viewModel.registrationExperiments.collectAsStateWithLifecycle()
+        var license by remember { mutableStateOf("") }
+        var team by remember { mutableStateOf("") }
+        var token by remember { mutableStateOf("") }
+        val uriHandler = LocalUriHandler.current
+        val teamName = AetherRegistrationExperiment.teamName(team)
+        val idle = enabled && AetherRegistrationState.Running !in states.values
+
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(stringResource(R.string.aether_experiment_title), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.aether_experiment_hint), style = MaterialTheme.typography.bodyMedium)
+
+            Text(stringResource(R.string.aether_experiment_warp_plus), style = MaterialTheme.typography.titleMedium)
+            RegistrationSecret(R.string.aether_experiment_license, license, { license = it }, idle)
+            Button(enabled = idle && license.isNotBlank(), onClick = {
+                viewModel.registerExperiment(AetherRegistrationMode.WARP_PLUS, "", license)
+                license = ""
+            }) {
+                Text(stringResource(R.string.aether_experiment_register))
+            }
+            RegistrationResult(states[AetherRegistrationMode.WARP_PLUS])
+
+            Text(stringResource(R.string.aether_experiment_zero_trust), style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(
+                value = team,
+                onValueChange = { team = it },
+                label = { Text(stringResource(R.string.aether_experiment_team)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                enabled = idle,
+            )
+            TextButton(
+                enabled = idle && teamName != null,
+                onClick = { teamName?.let { uriHandler.openUri("https://${it}.cloudflareaccess.com/warp") } },
+            ) {
+                Text(stringResource(R.string.aether_experiment_open_login))
+            }
+            RegistrationSecret(R.string.aether_experiment_token, token, { token = it }, idle)
+            Button(enabled = idle && teamName != null && token.isNotBlank(), onClick = {
+                viewModel.registerExperiment(AetherRegistrationMode.ZERO_TRUST, team, token)
+                token = ""
+            }) {
+                Text(stringResource(R.string.aether_experiment_register))
+            }
+            RegistrationResult(states[AetherRegistrationMode.ZERO_TRUST])
+        }
+    }
+
+    @Composable
+    private fun RegistrationSecret(label: Int, value: String, onChange: (String) -> Unit, enabled: Boolean) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onChange,
+            label = { Text(stringResource(label)) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            enabled = enabled,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        )
+    }
+
+    @Composable
+    private fun RegistrationResult(state: AetherRegistrationState?) {
+        when (state) {
+            AetherRegistrationState.Running -> Text(stringResource(R.string.aether_experiment_running))
+            AetherRegistrationState.Failed -> Text(stringResource(R.string.aether_experiment_failed))
+            is AetherRegistrationState.Diagnostic -> {
+                Text(stringResource(R.string.aether_experiment_failed))
+                Text(state.reason.name, style = MaterialTheme.typography.labelLarge)
+            }
+            is AetherRegistrationState.Ready -> {
+                val missing = stringResource(R.string.aether_experiment_not_reported)
+                Text(stringResource(R.string.aether_experiment_account, state.report.accountType.ifBlank { missing }))
+                Text(stringResource(R.string.aether_experiment_ipv4, state.report.ipv4.ifBlank { missing }))
+                Text(stringResource(R.string.aether_experiment_ipv6, state.report.ipv6.ifBlank { missing }))
+            }
+            null -> Unit
         }
     }
 

@@ -17,6 +17,7 @@ import com.v2ray.ang.dto.LocateTarget
 import com.v2ray.ang.dto.RealPingResult
 import com.v2ray.ang.dto.TestServiceMessage
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.core.ManagedRadarCommand
 import com.v2ray.ang.dto.entities.ServersCache
 import com.v2ray.ang.dto.entities.SubscriptionCache
 import com.v2ray.ang.extension.delay
@@ -53,6 +54,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -137,8 +139,7 @@ class MainViewModel(
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     // ---------- Keyword filtering ----------
-    @Volatile
-    private var keywordFilter: String = ""
+    private val keywordFilter: String get() = _uiState.value.searchQuery
     private var filterJob: Job? = null
 
     // ---------- Groups & cache ----------
@@ -305,7 +306,9 @@ class MainViewModel(
         connectionPolicySyncJob = viewModelScope.launch(ioDispatcher) {
             val state = uiState.value
             refreshManagedSchedules(listOfNotNull(group, state.routeRefreshGroup, state.proInfoGroup))
-            if (group.isBlank() || !controlPanelRepository.configured || state.isRunning) return@launch
+            if (!controlPanelRepository.configured || state.isRunning ||
+                group.isBlank() && dataSource.getServerGuidList("").isEmpty()
+            ) return@launch
             try {
                 val token = proStore.tokenFor(group)
                 val data = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
@@ -325,12 +328,62 @@ class MainViewModel(
         }
     }
 
+    internal suspend fun pollManagedRadarCommands() = withContext(ioDispatcher) {
+        if (!controlPanelRepository.configured || isLoading.value ||
+            dataSource.getServerGuidList("").isEmpty()
+        ) return@withContext
+        val groups = listOf("") + dataSource.getSubscriptions().map { it.guid }.filter { proGroupNumber(it) > 0 }
+        for (group in groups) {
+            try {
+                val token = proStore.tokenFor(group)
+                if (group.isNotEmpty() && token == null) continue
+                val data = withTimeoutOrNull(4_000L) { controlPanelRepository.syncConnectionPolicy(token, receipt = null) }
+                    ?: continue
+                if (proStore.tokenFor(group) != token) continue
+                val policyGroups = if (group.isEmpty() && dataSource.getServerGuidList(AppConfig.ANDROMEDA_SUBSCRIPTION_ID).isNotEmpty()) {
+                    listOf(group, AppConfig.ANDROMEDA_SUBSCRIPTION_ID)
+                } else listOf(group)
+                val updatedGroups = policyGroups.filter { policyGroup ->
+                    val previous = ManagedConnectionPolicy.read(policyGroup)
+                    val policy = ManagedConnectionPolicy.receive(data, previous, System.currentTimeMillis())
+                    policy != null && policy != previous && policy.save(policyGroup)
+                }
+                if (updatedGroups.isNotEmpty()) refreshManagedSchedules(updatedGroups)
+                val command = ManagedRadarCommand.decode(data) ?: continue
+                val targets = dataSource.getServerGuidList(if (command.global) "" else group)
+                if (targets.isEmpty()) continue
+                command.runPending(group) {
+                    val active = uiState.value.connectedProfile?.guid
+                    val before = active?.let(dataSource::decodeServerConfig)
+                    val result = quickAether.refreshManagedRadar(
+                        targets.sortedBy { it != active }, command.mode, uiState.value.effectiveRouteRefresh(group).ipv6Only,
+                    )
+                    showManagedRadarResult(result.guids)
+                    if (active != null && active in result.guids && before != dataSource.decodeServerConfig(active)) {
+                        dataSource.sendMsg2Service(AppConfig.MSG_MANAGED_RADAR_APPLY, active)
+                    }
+                    result.error == null && result.guids.isNotEmpty()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                LogUtil.w(AppConfig.TAG, "Background panel scan failed", java.io.IOException(error.javaClass.simpleName))
+            }
+        }
+    }
+
     private fun refreshManagedSchedules(groups: Collection<String>) {
         val requested = groups.toSet()
         val schedules = requested.mapNotNull { group ->
             dataSource.getManagedRouteRefreshSchedule(group)?.let { group to it }
         }.toMap()
         _uiState.update { it.copy(managedRouteRefreshSchedules = it.managedRouteRefreshSchedules - requested + schedules) }
+    }
+
+    private fun showManagedRadarResult(guids: List<String>) {
+        if (guids.isEmpty()) return
+        _uiState.update { it.copy(endpointRefreshResults = it.endpointRefreshResults + guids.associateWith { true }) }
+        setupGroupTab(forceRefresh = true)
     }
 
     private fun collectServiceEvents() {
@@ -423,6 +476,7 @@ class MainViewModel(
                 }
             }
 
+            is MainServiceEvent.ManagedRadarResult -> showManagedRadarResult(event.guids)
             MainServiceEvent.ServersChanged -> {
                 refreshSelectedGuid()
                 setupGroupTab(forceRefresh = true)
@@ -749,18 +803,6 @@ class MainViewModel(
     }
 
     // ---------- Group & server loading ----------
-    private suspend fun buildServersCache(guids: List<String>): List<ServersCache> =
-        guids.mapNotNull { guid ->
-            currentCoroutineContext().ensureActive()
-            val profile = dataSource.decodeServerConfig(guid) ?: return@mapNotNull null
-            val affiliation = dataSource.decodeAffiliationInfo(guid)
-            ServersCache(
-                guid = guid,
-                profile = profile.copy(),
-                testDelayMillis = affiliation?.testDelayMillis ?: 0L
-            )
-        }
-
     /**
      * v2meda: the servers of a group as read, with how many of its moves were settled then, and the number of the reading,
      * see [updateGroupUi].
@@ -776,7 +818,7 @@ class MainViewModel(
             if (!forceRefresh) {
                 cacheMutex.withLock { groupDataCache[groupId]?.let { return@withLock it } }
             }
-            val servers = buildServersCache(dataSource.getServerGuidList(groupId))
+            val servers = dataSource.readServerGroup(groupId)
             currentCoroutineContext().ensureActive()
             // v2meda: under the group's load lock, which a move is stored under too, see [storeMove], and numbered in turn.
             cacheMutex.withLock {
@@ -1125,7 +1167,8 @@ class MainViewModel(
         _uiState.update { it.copy(aetherProgress = newAetherProgress(), refreshingAetherGuid = guid, rebuildingAether = rebuild) }
         aetherRefreshJob = viewModelScope.launch {
             try {
-                val prepared = if (rebuild) prepareDirectOperation() else {
+                val testsSni = hasManagedSniCandidates(guid)
+                val prepared = if (testsSni) true else if (rebuild) prepareDirectOperation() else {
                     withTimeoutOrNull(AetherSpeedSettings.superTurbo.cycleTimeoutMs) { prepareDirectOperation() } == true
                 }
                 if (!prepared) return@launch
@@ -1138,7 +1181,9 @@ class MainViewModel(
                     setupGroupTab(forceRefresh = true)
                     if (!rebuild) toastSuccess(R.string.toast_success)
                 }
-                if (reconnect || (rebuild && error == null)) connectPreparedAether(guid)
+                if (error == null && (rebuild || reconnect || testsSni) || !testsSni && reconnect) {
+                    connectPreparedAether(guid)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -1170,19 +1215,37 @@ class MainViewModel(
     private fun refreshAllAetherEndpoints(mode: AetherScanMode? = null, ipv6Only: Boolean = false) {
         if (uiState.value.isCreatingAether || isLoading.value) return
         val started = System.nanoTime()
-        val groupId = uiState.value.selectedGroupId.ifEmpty { AppConfig.DEFAULT_SUBSCRIPTION_ID }
+        val groupId = if (mode == null) uiState.value.selectedGroupId.ifEmpty { AppConfig.DEFAULT_SUBSCRIPTION_ID } else ""
         cancelAllPing()
         _uiState.update { it.copy(aetherProgress = newAetherProgress(), refreshingAllEndpoints = true, endpointRefreshResults = emptyMap()) }
         aetherRefreshJob = viewModelScope.launch {
             try {
+                val state = uiState.value
+                val selected = state.connectedProfile?.guid ?: state.selectedGuid
+                val guids = withContext(ioDispatcher) { dataSource.getServerGuidList(groupId).toList() }
+                val representative = withContext(ioDispatcher) {
+                    guids.sortedBy { it != selected }.firstOrNull {
+                        dataSource.decodeServerConfig(it)?.let(QuickAetherProfile::canRefresh) == true
+                    }
+                }
+                val testsSni = if (mode == AetherScanMode.IRONCLAD) withContext(ioDispatcher) {
+                    guids.any { guid ->
+                        val profile = dataSource.decodeServerConfig(guid) ?: return@any false
+                        ManagedConnectionPolicy.read(profile.subscriptionId)?.verifiedMasqueSniCandidates(profile)
+                            .orEmpty().isNotEmpty()
+                    }
+                } else hasManagedSniCandidates(representative)
                 val radarBudgetMs = AetherSpeedSettings.radarTimeoutMs(mode)
-                val prepared = if (radarBudgetMs != null) {
+                val prepared = if (testsSni) true else if (radarBudgetMs != null) {
                     withTimeoutOrNull(radarBudgetMs) { prepareDirectOperation() } == true
                 } else prepareDirectOperation()
                 if (!prepared) return@launch
-                val guids = withContext(ioDispatcher) { dataSource.getServerGuidList(groupId).toList() }
                 val scanIpv6 = if (mode == null) uiState.value.routeRefresh.ipv6Only else ipv6Only
-                val result = quickAether.refreshAll(guids, mode ?: AetherScanMode.BALANCED, scanIpv6, started, ::updateAetherProgress)
+                val scanOrder = if (mode == null && !testsSni) guids else guids.sortedBy { it != representative }
+                val result = quickAether.refreshAll(
+                    scanOrder, mode ?: AetherScanMode.BALANCED, scanIpv6, started,
+                    keepConnection = testsSni, onProgress = ::updateAetherProgress,
+                )
                 _uiState.update {
                     it.copy(endpointRefreshResults = result.guids.associateWith { true } +
                         (if (mode == null) result.failedGuids.associateWith { false } else emptyMap()))
@@ -1194,6 +1257,9 @@ class MainViewModel(
                     if (result.error == null) toastSuccess(R.string.toast_success)
                 }
                 result.error?.let { toastError(it) }
+                if (testsSni && result.error == null && representative != null && representative in result.guids &&
+                    (state.connectedProfile == null || state.connectedProfile.guid == representative)
+                ) connectPreparedAether(representative)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -1201,9 +1267,15 @@ class MainViewModel(
                 toastError(R.string.toast_failure)
             } finally {
                 aetherRefreshJob = null
-                _uiState.update { it.copy(aetherProgress = null, refreshingAllEndpoints = false) }
+                preparedAetherConnection = null
+                _uiState.update { it.copy(aetherProgress = null, refreshingAllEndpoints = false, aetherConnectionRequest = null) }
             }
         }
+    }
+
+    private suspend fun hasManagedSniCandidates(guid: String?): Boolean = withContext(ioDispatcher) {
+        val profile = guid?.let(dataSource::decodeServerConfig) ?: return@withContext false
+        ManagedConnectionPolicy.read(profile.subscriptionId)?.masqueSniCandidates(profile).orEmpty().isNotEmpty()
     }
 
     private suspend fun connectPreparedAether(guid: String) {
@@ -1396,6 +1468,8 @@ class MainViewModel(
                     (dataSource.getSubscriptionItem(groupTarget) != null) to dataSource.getServerGuidList(groupTarget).toSet()
                 }
                 var committed = false
+                var staged = emptySet<String>()
+                val ipv6Only = uiState.value.effectiveRouteRefresh(groupTarget).ipv6Only
                 try {
                     val group = withContext(ioDispatcher) { dataSource.ensureProSubscription(groupTarget) }
                         ?: throw IllegalStateException("Could not store subscription")
@@ -1406,13 +1480,12 @@ class MainViewModel(
                     }
                     if (imported > 0 && imported == expected) {
                         currentCoroutineContext().ensureActive()
-                        if (clean != null && uiState.value.homeSetup != HomeSetup.CHOOSE_CONFIG) {
-                            val staged = withContext(ioDispatcher) { dataSource.getServerGuidList(groupTarget).toSet() - previous.second }
-                            val prepared = quickAether.verifyProEndpoints(staged, ::updateAetherProgress)
-                            if (!prepared) {
-                                _uiState.update { it.copy(proDialog = true, proError = R.string.aether_scan_failed) }
-                                return@launchImport
+                        if (clean != null) {
+                            val (fresh, existing) = withContext(ioDispatcher) {
+                                (dataSource.getServerGuidList(groupTarget).toSet() - previous.second) to dataSource.getServerGuidList("")
                             }
+                            staged = fresh
+                            quickAether.reuseProEndpoints(staged, existing, ipv6Only)
                         }
                         withContext(NonCancellable + ioDispatcher) {
                             proStore.activateGroup(groupTarget, payload.token)
@@ -1436,6 +1509,7 @@ class MainViewModel(
                         groupRefresh.join()
                         subscriptionIdChanged(groupTarget)
                         finishHomeConfigImport(groupTarget)
+                        refreshActivatedProInBackground(staged, ipv6Only)
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -1452,6 +1526,21 @@ class MainViewModel(
                     else -> R.string.pro_unavailable
                 }
                 _uiState.update { it.copy(proDialog = true, proBlockedUntil = until, proError = message) }
+            }
+        }
+    }
+
+    private fun refreshActivatedProInBackground(guids: Set<String>, ipv6Only: Boolean) {
+        if (guids.isEmpty()) return
+        viewModelScope.launch {
+            isLoading.first { !it }
+            try {
+                val result = quickAether.refreshActivatedPro(guids, ipv6Only)
+                if (result.guids.isNotEmpty()) setupGroupTab(forceRefresh = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                LogUtil.w(AppConfig.TAG, "Background Pro endpoint scan failed", java.io.IOException(error.javaClass.simpleName))
             }
         }
     }
@@ -1844,7 +1933,7 @@ class MainViewModel(
 
     fun filterConfig(keyword: String) {
         if (keyword == keywordFilter) return
-        keywordFilter = keyword
+        _uiState.update { it.copy(searchQuery = keyword) }
         filterJob?.cancel()
         filterJob = viewModelScope.launch(defaultDispatcher) {
             delay(300)

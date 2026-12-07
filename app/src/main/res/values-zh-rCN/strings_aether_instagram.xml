@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_speed_instagram_pass">Instagram CDN 测试通过（+1）</string>
+    <string name="aether_speed_instagram_fail">Instagram CDN 测试失败</string>
+    <string name="aether_speed_instagram_skipped">未测试 Instagram CDN</string>
+</resources>

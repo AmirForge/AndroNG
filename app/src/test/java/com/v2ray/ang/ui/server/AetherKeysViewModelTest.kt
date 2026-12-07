@@ -10,6 +10,8 @@ import com.v2ray.ang.core.AetherIdentityManager
 import com.v2ray.ang.core.AetherKey
 import com.v2ray.ang.core.AetherKeys
 import com.v2ray.ang.core.AetherKeysSettings
+import com.v2ray.ang.core.AetherRegistrationMode
+import com.v2ray.ang.core.AetherRegistrationReport
 import com.v2ray.ang.core.ExitNodeOutbound
 import com.v2ray.ang.dto.V2rayConfig
 import com.v2ray.ang.enums.AetherFingerprint
@@ -90,6 +92,39 @@ class AetherKeysViewModelTest {
     private fun resource(id: Int, vararg args: String) = AetherLogText.Resource(id, args.toList())
 
     private fun missing(file: String) = AetherKeysViewModel.keyLine(AetherKey(file, null))
+
+    @Test
+    fun experimentalRegistrationsKeepSeparateResultsAndRejectInvalidInput() {
+        val warpPlus = AetherRegistrationMode.WARP_PLUS
+        val zeroTrust = AetherRegistrationMode.ZERO_TRUST
+        val report = AetherRegistrationReport("unlimited", "192.0.2.2", "")
+        val pending = CompletableDeferred<AetherRegistrationReport?>()
+        val requests = mutableListOf<Triple<AetherRegistrationMode, String, String>>()
+        val viewModel = AetherKeysViewModel(mock<Application>(), source) { mode, team, credential ->
+            requests += Triple(mode, team, credential)
+            if (mode == warpPlus) pending.await() else null
+        }
+
+        assertTrue(viewModel.registrationExperiments.value.isEmpty())
+        viewModel.registerExperiment(zeroTrust, "invalid.example", "token")
+        viewModel.registerExperiment(warpPlus, "", " ")
+        assertEquals(AetherRegistrationState.Failed, viewModel.registrationExperiments.value[zeroTrust])
+        assertEquals(AetherRegistrationState.Failed, viewModel.registrationExperiments.value[warpPlus])
+        assertTrue(requests.isEmpty())
+
+        viewModel.registerExperiment(warpPlus, "", " license ")
+        assertEquals(AetherRegistrationState.Running, viewModel.registrationExperiments.value[warpPlus])
+        viewModel.registerExperiment(zeroTrust, " My-Team ", " token ")
+        assertEquals(listOf(Triple(warpPlus, "", "license")), requests)
+
+        pending.complete(report)
+        viewModel.registerExperiment(zeroTrust, " My-Team ", " token ")
+        assertEquals(Triple(zeroTrust, "my-team", "token"), requests.last())
+        assertEquals(AetherRegistrationState.Ready(report), viewModel.registrationExperiments.value[warpPlus])
+        assertEquals(AetherRegistrationState.Failed, viewModel.registrationExperiments.value[zeroTrust])
+        assertTrue(source.runs.isEmpty())
+        assertTrue(source.saved.isEmpty())
+    }
 
     @Test
     fun opensOnTheSavedSettingsAndShowsEveryKeyInUse() {

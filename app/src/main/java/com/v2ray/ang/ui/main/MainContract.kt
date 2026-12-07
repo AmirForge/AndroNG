@@ -27,6 +27,7 @@ enum class HomeSetup { CHECKING, PREPARING, RETRY, CHOOSE_CONFIG, GUIDE, READY }
  */
 data class MainUiState(
     val groups: List<GroupMapItem> = emptyList(),
+    val searchQuery: String = "",
     val selectedGroupId: String = "",
     val selectedGuid: String? = null,
     val isRunning: Boolean = false,

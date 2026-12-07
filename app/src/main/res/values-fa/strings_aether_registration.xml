@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_experiment_title">مقایسهٔ ثبت MASQUE</string>
+    <string name="aether_experiment_hint">هر آزمایش یک دستگاه ثبت می‌کند و کلیدش را جدا ذخیره می‌کند. آدرس‌های زیر از پاسخ سرویس ثبت هستند.</string>
+    <string name="aether_experiment_warp_plus">WARP+</string>
+    <string name="aether_experiment_license">کلید لایسنس WARP+</string>
+    <string name="aether_experiment_zero_trust">Zero Trust</string>
+    <string name="aether_experiment_team">نام تیم</string>
+    <string name="aether_experiment_open_login">باز کردن ورود به تیم</string>
+    <string name="aether_experiment_token">توکن ثبت (مقدار بعد از token=)</string>
+    <string name="aether_experiment_register">ثبت و بررسی آدرس‌ها</string>
+    <string name="aether_experiment_running">در حال ثبت…</string>
+    <string name="aether_experiment_failed">ثبت کامل نشد. مشخصات و اتصال اینترنت را بررسی کنید.</string>
+    <string name="aether_experiment_not_reported">اعلام نشده</string>
+    <string name="aether_experiment_account">نوع حساب: %1$s</string>
+    <string name="aether_experiment_ipv4">IPv4 اعلام‌شده: %1$s</string>
+    <string name="aether_experiment_ipv6">IPv6 اعلام‌شده: %1$s</string>
+    <string name="aether_experiment_ordinary">وارپ معمولی</string>
+    <string name="aether_experiment_scan_identity">حساب مورد استفاده برای تست</string>
+    <string name="aether_experiment_scan_reported">آدرس‌های اعلام‌شده برای این حساب با کلید MASQUE همان ثبت تست می‌شوند.</string>
+    <string name="aether_experiment_scan_missing">ابتدا این حساب را در بخش گرفتن کلید وارپ ثبت کنید.</string>
+</resources>

@@ -15,6 +15,27 @@ import java.time.ZoneId
 
 class AetherRouteRefreshTest {
     @Test
+    fun `scheduled preparation cannot start the switch before the displayed time`() {
+        val due = Instant.parse("2026-12-07T08:45:00Z").toEpochMilli()
+        assertEquals(false, AetherRouteRefresh.scheduledSwitchDue(due, due - 60_000))
+        assertEquals(false, AetherRouteRefresh.scheduledSwitchDue(due, due - 1))
+        assertEquals(true, AetherRouteRefresh.scheduledSwitchDue(due, due))
+        assertEquals(true, AetherRouteRefresh.scheduledSwitchDue(due, due + 1_500))
+        assertEquals(false, AetherRouteRefresh.scheduledSwitchDue(due, due + 1_501))
+    }
+
+    @Test
+    fun `a scored alternative is preferred even when it does not beat the current route`() {
+        val speed = AetherSpeedSettings()
+        val current = AetherSpeedSample(pingMs = 100, connectionMs = 800, downloadMbps = 5.0)
+        val slower = current.copy(downloadMbps = 2.0)
+        val faster = current.copy(downloadMbps = 8.0)
+        val unscored = current.copy(downloadMbps = null)
+        assertEquals(faster, AetherRouteRefresh.pickNewScoredRoute(speed, current, listOf(slower, faster, unscored)) { it })
+        assertEquals(slower, AetherRouteRefresh.pickNewScoredRoute(speed, current, listOf(slower, unscored)) { it })
+        assertEquals(null, AetherRouteRefresh.pickNewScoredRoute(speed, current, listOf(unscored)) { it })
+    }
+    @Test
     fun `checkbox selects the scan family and excludes cached routes from the other family`() {
         val ipv4 = ProfileItem.create(EConfigType.AETHER).copy(aetherIpVersion = "v4")
         assertEquals("v6", AetherRouteRefresh.forEndpointScan(ipv4, true).aetherIpVersion)
@@ -39,7 +60,7 @@ class AetherRouteRefreshTest {
         val route = AetherScanResult(AetherEndpoint("192.0.2.1", 443), transport = AetherTransport.HTTP2)
         assertEquals(true, AetherRouteRefresh.canShareEndpoint(source, target, route))
         assertEquals(false, AetherRouteRefresh.canShareEndpoint(source, target.copy(aetherTransport = "h3"), route))
-        assertEquals(false, AetherRouteRefresh.canShareEndpoint(source, target.copy(aetherExitNode = "another exit"), route))
+        assertEquals(true, AetherRouteRefresh.canShareEndpoint(source, target.copy(aetherExitNode = "another exit"), route))
         assertEquals(false, AetherRouteRefresh.canShareEndpoint(source, target.copy(configType = EConfigType.VLESS), route))
         assertEquals(false, AetherRouteRefresh.canShareEndpoint(source, target, route.copy(endpoint = AetherEndpoint("2001:db8::1", 443))))
     }

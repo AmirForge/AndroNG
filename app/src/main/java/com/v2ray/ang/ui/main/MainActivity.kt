@@ -135,6 +135,12 @@ class MainActivity : HelperBaseComponentActivity() {
         if (savedInstanceState == null) importSharedAether(intent)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    while (true) {
+                        mainViewModel.pollManagedRadarCommands()
+                        kotlinx.coroutines.delay(30_000L)
+                    }
+                }
                 withContext(Dispatchers.IO) {
                     AetherNetworkMemory.observe(application).collect { (_, identity) ->
                         mainViewModel.updateDirectNetwork(identity)

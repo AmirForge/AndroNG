@@ -1,9 +1,11 @@
 package com.v2ray.ang.core
 
 import android.content.Context
+import android.os.SystemClock
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.dto.V2rayConfig
 import com.v2ray.ang.dto.V2rayConfig.OutboundBean
 import kotlinx.coroutines.async
@@ -20,6 +22,7 @@ import libv2ray.CoreCallbackHandler
 import com.v2ray.ang.util.LogUtil
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -36,7 +39,15 @@ import kotlin.coroutines.resume
 import kotlin.random.Random
 
 internal object AetherEndpointSpeedTest {
+    data class InstagramCheck(val attempts: Int, val deadlineMs: Long, val reelUrl: String? = null)
     private const val ORIGIN = "https://speed.cloudflare.com"
+    private const val INSTAGRAM_ASSET = "https://static.cdninstagram.com/rsrc.php/yr/r/rzWiSjZRxk5.webp"
+    private const val INSTAGRAM_TIMEOUT_MS = 1_800L
+    private const val INSTAGRAM_MAX_BYTES = 16_384L
+    private const val REEL_SAMPLE_BYTES = 131_072L
+    private const val REEL_TIMEOUT_MS = 3_000L
+    private val reelContentRange = Regex("bytes 0-131071/(?:\\d+|\\*)")
+    private enum class InstagramResult { PASSED, FAILED, UNUSABLE_MEDIA }
     internal fun testUrl(operation: String, bytes: Long = 0): String = when (operation) {
         "download" -> "$ORIGIN/__down?bytes=$bytes"
         "upload" -> "$ORIGIN/__up?bytes=$bytes"
@@ -67,6 +78,7 @@ internal object AetherEndpointSpeedTest {
 
     private suspend fun measure(
         port: Int, settings: AetherSpeedSettings, ping: Boolean, connectionStarted: Long,
+        instagram: InstagramCheck? = null,
     ): AetherSpeedSample {
         val client = http.newBuilder()
             .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(AppConfig.LOOPBACK, port)))
@@ -90,7 +102,7 @@ internal object AetherEndpointSpeedTest {
             }
         } else downloadLatency
         val upload = if (ping || download != null) upload(client, settings, upTrace) else null
-        return AetherSpeedSample(latency, download, upload,
+        val sample = AetherSpeedSample(latency, download, upload,
             downloadHttpError = downTrace.httpStatus,
             connectionMs = firstDataAt.get().takeIf { it != 0L }
                 ?.let { TimeUnit.NANOSECONDS.toMillis(it - connectionStarted).coerceAtLeast(1L) },
@@ -100,27 +112,73 @@ internal object AetherEndpointSpeedTest {
             uploadHttpError = upTrace.httpStatus,
             uploadedBytes = upTrace.bytes,
         )
+        return if (BuildConfig.DEBUG && instagram != null &&
+            (settings.accepts(sample) || settings.acceptsEmergency(sample))
+        ) sample.copy(instagramPassed = checkInstagram(client, instagram)) else sample
+    }
+
+    private suspend fun checkInstagram(client: OkHttpClient, check: InstagramCheck): Boolean? {
+        val reel = check.reelUrl?.let { raw ->
+            raw.toHttpUrlOrNull()?.takeIf {
+                it.isHttps && it.port == 443 && it.username.isEmpty() && it.password.isEmpty() &&
+                    it.fragment == null && (it.host.endsWith(".cdninstagram.com") || it.host.endsWith(".fbcdn.net"))
+            } ?: return null
+        }
+        val timeout = if (reel != null) REEL_TIMEOUT_MS else INSTAGRAM_TIMEOUT_MS
+        val request = Request.Builder().url(reel?.toString() ?: INSTAGRAM_ASSET)
+            .header("Accept-Encoding", "identity")
+            .header("Cache-Control", "no-store")
+            .apply { if (reel != null) header("Range", "bytes=0-${REEL_SAMPLE_BYTES - 1}") }
+            .build()
+        repeat(check.attempts) {
+            // Leave the enclosing scan time to collect the speed sample, even if the check times out.
+            if (check.deadlineMs - SystemClock.elapsedRealtime() < timeout + 150L) return null
+            val result = withTimeoutOrNull(timeout) {
+                client.newCall(request).read { response ->
+                    val body = response.body
+                    if (reel != null) {
+                        if (response.code != 206 || body == null || body.contentType()?.type != "video" ||
+                            !reelContentRange.matches(response.header("Content-Range").orEmpty())
+                        ) {
+                            return@read if (response.code in 200..499) InstagramResult.UNUSABLE_MEDIA
+                            else InstagramResult.FAILED
+                        }
+                        return@read if (body.source().request(REEL_SAMPLE_BYTES)) InstagramResult.PASSED
+                        else InstagramResult.FAILED
+                    }
+                    if (response.code != 200 || body == null || body.contentType()?.subtype != "webp") {
+                        return@read InstagramResult.FAILED
+                    }
+                    val source = body.source()
+                    if (!source.request(INSTAGRAM_MAX_BYTES + 1) && source.buffer.size > 0L) InstagramResult.PASSED
+                    else InstagramResult.FAILED
+                }
+            }
+            if (result == InstagramResult.UNUSABLE_MEDIA) return null
+            if (result == InstagramResult.PASSED) return true
+        }
+        return false
     }
 
     suspend fun probe(
         context: Context, core: AetherCore, keys: File, settings: AetherSpeedSettings, ping: Boolean,
-        outrole: OutboundBean?,
+        outrole: OutboundBean?, instagram: InstagramCheck? = null,
     ): AetherSpeedSample {
         val mask = settings.lab.mask.takeIf { it.isNotBlank() }
         val sample = if (mask != null && outrole != null) {
-            probeMaskedOutrole(context, core, keys, settings, ping, outrole, mask)
+            probeMaskedOutrole(context, core, keys, settings, ping, outrole, mask, instagram)
         } else if (mask != null) {
             AetherCoreManager.withProbeExit(context, AetherExit(finalMask = mask), "endpoint-speed-mask") { exitPort ->
-                probeTunnel(context, core, keys, settings, ping, core.port, exitPort)
+                probeTunnel(context, core, keys, settings, ping, core.port, exitPort, instagram)
             }
         } else if (outrole == null) {
-            probeTunnel(context, core, keys, settings, ping, core.port)
+            probeTunnel(context, core, keys, settings, ping, core.port, instagram = instagram)
         } else {
             val configuration = outroleConfiguration(outrole, core.port)
                 ?: return AetherSpeedSample(downloadStatus = "outrole_configuration_unavailable")
             // Only the test requests use this proxy. The temporary Aether core dials its endpoint directly.
             AetherCoreManager.withProbeExit(context, AetherExit.PLAIN, "endpoint-speed-outrole", configuration) { requestPort ->
-                probeTunnel(context, core, keys, settings, ping, requestPort)
+                probeTunnel(context, core, keys, settings, ping, requestPort, instagram = instagram)
             }
         }
         return sample ?: AetherSpeedSample(tunnelUnavailable = true)
@@ -128,7 +186,7 @@ internal object AetherEndpointSpeedTest {
 
     private suspend fun probeMaskedOutrole(
         context: Context, core: AetherCore, keys: File, settings: AetherSpeedSettings, ping: Boolean,
-        outrole: OutboundBean, mask: String,
+        outrole: OutboundBean, mask: String, instagram: InstagramCheck?,
     ): AetherSpeedSample? = AetherCoreManager.withLocalTestBatch {
         withContext(Dispatchers.IO) {
             val (requestPort, exitPort) = LocalProxyTestPorts().use { ports ->
@@ -144,7 +202,7 @@ internal object AetherEndpointSpeedTest {
             })
             try {
                 controller.startLoop(configuration, 0)
-                probeTunnel(context, core, keys, settings, ping, requestPort, exitPort)
+                probeTunnel(context, core, keys, settings, ping, requestPort, exitPort, instagram)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -202,7 +260,7 @@ internal object AetherEndpointSpeedTest {
 
     private suspend fun probeTunnel(
         context: Context, core: AetherCore, keys: File, settings: AetherSpeedSettings, ping: Boolean, requestPort: Int,
-        exitPort: Int? = null,
+        exitPort: Int? = null, instagram: InstagramCheck? = null,
     ): AetherSpeedSample? {
         val started = System.nanoTime()
         val deadline = started + TimeUnit.MILLISECONDS.toNanos(settings.connectTimeoutMs)
@@ -212,7 +270,7 @@ internal object AetherEndpointSpeedTest {
             if (!AetherDelayTester.awaitListening(core.port, output, deadline) { it.contains("tunnel ended") }) {
                 return@withLocalTestProcess null
             }
-            measure(requestPort, settings, ping, connectionStarted = started)
+            measure(requestPort, settings, ping, connectionStarted = started, instagram = instagram)
         }
     }
 

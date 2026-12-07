@@ -26,8 +26,8 @@ android {
         applicationId = "com.v2meda.android"
         minSdk = 28
         targetSdk = 36
-        versionCode = 793
-        versionName = "1.7.0"
+        versionCode = 794
+        versionName = "1.8.0-beta.1"
         if (!multiAbiRelease) ndk { abiFilters.add("arm64-v8a") }
 
         buildConfigField("String", "DISTRIBUTION", "\"v2meda\"")

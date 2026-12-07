@@ -13,6 +13,7 @@ sealed class MainServiceEvent {
     data class StateConnecting(val message: String) : MainServiceEvent()
     data object StateStopSuccess : MainServiceEvent()
     data class CardRefreshResult(val switched: Boolean) : MainServiceEvent()
+    data class ManagedRadarResult(val guids: List<String>) : MainServiceEvent()
     data class RouteDiagnostics(val value: AetherRouteDiagnostics?) : MainServiceEvent()
     data class MeasureDelayStarted(val requestId: String) : MainServiceEvent()
     data class MeasureDelayResult(val result: ConnectionTestResult, val requestId: String) : MainServiceEvent()

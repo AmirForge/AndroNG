@@ -24,6 +24,7 @@ import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.extension.moveItem
 import com.v2ray.ang.dto.entities.RulesetItem
 import com.v2ray.ang.dto.entities.ServerAffiliationInfo
+import com.v2ray.ang.dto.entities.ServersCache
 import com.v2ray.ang.dto.entities.SubscriptionCache
 import com.v2ray.ang.dto.entities.SubscriptionItem
 import com.v2ray.ang.dto.entities.SubscriptionUsageInfo
@@ -261,6 +262,19 @@ object MmkvManager {
         return allServers
     }
 
+    // A subscription replacement can remove the old profile payloads as soon as its new index is published.
+    internal fun readServerGroup(groupId: String): List<ServersCache> = withProfileIndexLock {
+        val guids = if (groupId.isEmpty()) decodeAllServerList() else decodeServerList(groupId)
+        guids.mapNotNull { guid ->
+            val profile = decodeServerConfig(guid) ?: return@mapNotNull null
+            ServersCache(
+                guid = guid,
+                profile = profile,
+                testDelayMillis = decodeServerAffiliationInfo(guid)?.testDelayMillis ?: 0L,
+            )
+        }
+    }
+
 
     /**
      * Decodes the server configuration.
@@ -287,13 +301,16 @@ object MmkvManager {
      * @param config The server configuration.
      * @return The server GUID.
      */
-    fun encodeServerConfig(guid: String, config: ProfileItem): String {
+    fun encodeServerConfig(guid: String, config: ProfileItem, keepLatestAetherEndpoint: Boolean = false): String {
         val key = guid.ifBlank { Utils.getUuid() }
         withProfileIndexLock {
             // v2meda: the payload as it was, put back when a write after it is refused.
             val previousPayload = profileFullStorage.decodeString(key)
+            val savedConfig = if (keepLatestAetherEndpoint) {
+                decodeServerConfig(key)?.let { ProfileReplacement.keepLatestAetherEndpoint(config, it) } ?: config
+            } else config
             requireStorageWrite(
-                profileFullStorage.encode(key, JsonUtil.toJson(config)),
+                profileFullStorage.encode(key, JsonUtil.toJson(savedConfig)),
                 "Failed to save profile payload",
             )
 
@@ -363,9 +380,13 @@ object MmkvManager {
 
     /** Rejects stale/deleted cards and rolls back the batch if any payload write fails. */
     internal fun updateAetherEndpoints(updates: Map<String, Pair<ProfileItem, ProfileItem>>): Boolean = withProfileIndexLock {
-        if (updates.any { (guid, pair) -> decodeServerConfig(guid) != pair.first }) return@withProfileIndexLock false
-        val before = updates.mapValues { (guid, _) -> profileFullStorage.decodeString(guid) ?: return@withProfileIndexLock false }
-        try {
+        updateAetherEndpointsLocked(updates)
+    }
+
+    private fun updateAetherEndpointsLocked(updates: Map<String, Pair<ProfileItem, ProfileItem>>): Boolean {
+        if (updates.any { (guid, pair) -> decodeServerConfig(guid) != pair.first }) return false
+        val before = updates.mapValues { (guid, _) -> profileFullStorage.decodeString(guid) ?: return false }
+        return try {
             updates.forEach { (guid, pair) ->
                 requireStorageWrite(profileFullStorage.encode(guid, JsonUtil.toJson(pair.second)), "Failed to refresh endpoint batch")
             }
@@ -391,6 +412,16 @@ object MmkvManager {
         val target = if (commit) fresh else current.filter(previous::contains)
         val obsolete = current.filterNot(target::contains)
         if (obsolete.isEmpty()) return@withProfileIndexLock true
+        if (commit) {
+            val donors = obsolete.mapNotNull(::decodeServerConfig)
+            val updates = fresh.mapNotNull { guid ->
+                val incoming = decodeServerConfig(guid) ?: return@mapNotNull null
+                val retained = ProfileReplacement.retainAetherEndpoint(incoming, donors)
+                if (retained == incoming) null else guid to (incoming to retained)
+            }.toMap()
+            if (updates.isNotEmpty() && !updateAetherEndpointsLocked(updates)) return@withProfileIndexLock false
+            if (updates.isNotEmpty()) LogUtil.i(TAG, "Aether: retained endpoints across managed subscription refresh, count=${updates.size}")
+        }
         val selected = getSelectServer()
         val replacement = if (selected in obsolete) {
             val candidates = target.mapNotNull { guid -> decodeServerConfig(guid)?.let { guid to it } }.toMap()
@@ -440,9 +471,11 @@ object MmkvManager {
             selectedProfile = selectedProfile,
         )
 
+        val donors = replacedServers.mapNotNull(::decodeServerConfig)
         profiles.forEach { (guid, profile) ->
+            val retained = ProfileReplacement.retainAetherEndpoint(profile, donors)
             requireStorageWrite(
-                profileFullStorage.encode(guid, JsonUtil.toJson(profile)),
+                profileFullStorage.encode(guid, JsonUtil.toJson(retained)),
                 "Failed to save profile payload",
             )
             rawConfigs[guid]?.let { raw ->
@@ -1151,6 +1184,21 @@ object MmkvManager {
                 settingsStorage.encode(AppConfig.PREF_MUX_XUDP_QUIC, "reject") &&
                 settingsStorage.encode(AppConfig.PREF_MUX_ENABLED, AppConfig.DEFAULT_MUX_ENABLED) &&
                 settingsStorage.encode(migrationKey, true)
+        } finally {
+            settingsStorage.unlock()
+        }
+    }
+
+    internal fun applyDebugVpnSettings(): Boolean = synchronized(settingsStorage) {
+        val appliedKey = "debug_hev_dns_v1_applied"
+        settingsStorage.lock()
+        try {
+            if (settingsStorage.decodeBool(appliedKey, false)) return@synchronized true
+            settingsStorage.encode(AppConfig.PREF_LOCAL_DNS_ENABLED, true) &&
+                settingsStorage.encode(AppConfig.PREF_FAKE_DNS_ENABLED, true) &&
+                settingsStorage.encode(AppConfig.PREF_USE_HEV_TUNNEL, true) &&
+                settingsStorage.encode(AppConfig.PREF_REMOTE_DNS, AppConfig.DNS_PROXY) &&
+                settingsStorage.encode(appliedKey, true)
         } finally {
             settingsStorage.unlock()
         }

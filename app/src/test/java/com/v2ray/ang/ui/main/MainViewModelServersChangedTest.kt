@@ -282,6 +282,26 @@ class MainViewModelServersChangedTest {
     }
 
     @Test
+    fun emptySearchResultsKeepTheirQueryVisibleAndClearingItRestoresTheUpdatedList() = runBlocking {
+        val source = FakeSource()
+        val viewModel = MainViewModel(mock<Application>(), source)
+        viewModel.awaitServers("a", "b")
+
+        viewModel.onAction(MainAction.Search("^missing$"))
+        viewModel.awaitServers()
+        assertEquals("^missing$", viewModel.uiState.value.searchQuery)
+
+        source.serverGuids = listOf("c", "d")
+        viewModel.setupGroupTab(forceRefresh = true).join()
+        assertEquals("^missing$", viewModel.uiState.value.searchQuery)
+        assertTrue(viewModel.serverGroupState(SUB).value.servers.isEmpty())
+
+        viewModel.onAction(MainAction.Search(""))
+        viewModel.awaitServers("c", "d")
+        assertEquals("", viewModel.uiState.value.searchQuery)
+    }
+
+    @Test
     fun listUpdateMarksOnlyTheCommittedProfilesAndClearsThemOnRetry() = runBlocking {
         val source = FakeSource()
         val viewModel = spy(MainViewModel(mock<Application>(), source))

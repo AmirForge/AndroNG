@@ -63,9 +63,11 @@ abstract class ProfileEditorViewModel(
      * Stores [profile], which the screen built whole, see [ProfileEditorSource.storeProfile], and keeps the guid it is
      * stored as; a write the storage refused is told, see [WRITE_REFUSED].
      */
-    protected suspend fun store(profile: ProfileItem): EditorOutcome {
+    protected suspend fun store(profile: ProfileItem, keepLatestAetherEndpoint: Boolean = false): EditorOutcome {
         stampSubscription(profile)
-        guid = source.storeProfile(storedAs(), profile) ?: return WRITE_REFUSED
+        val target = storedAs()
+        guid = (if (keepLatestAetherEndpoint) source.storeProfileKeepingEndpoint(target, profile)
+            else source.storeProfile(target, profile)) ?: return WRITE_REFUSED
         return EditorOutcome.Saved(guid)
     }
 

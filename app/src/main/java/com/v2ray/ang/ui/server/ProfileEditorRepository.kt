@@ -64,6 +64,9 @@ interface ProfileEditorSource : ProfileNameSource {
      */
     suspend fun storeProfile(guid: String, profile: ProfileItem): String?
 
+    suspend fun storeProfileKeepingEndpoint(guid: String, profile: ProfileItem): String? =
+        storeProfile(guid, profile)
+
     /**
      * The profile the custom configuration [content] describes, read off the main thread, or the failure reading it
      * ended with, logged for the profile [guid].
@@ -119,6 +122,9 @@ class ProfileEditorRepository : ProfileEditorSource {
 
     override suspend fun storeProfile(guid: String, profile: ProfileItem): String? =
         withContext(Dispatchers.IO) { storedAs(guid) { MmkvManager.encodeServerConfig(guid, profile) } }
+
+    override suspend fun storeProfileKeepingEndpoint(guid: String, profile: ProfileItem): String? =
+        withContext(Dispatchers.IO) { storedAs(guid) { MmkvManager.encodeServerConfig(guid, profile, keepLatestAetherEndpoint = true) } }
 
     override suspend fun parseCustomConfig(guid: String, content: String): Result<ProfileItem> =
         withContext(Dispatchers.Default) {

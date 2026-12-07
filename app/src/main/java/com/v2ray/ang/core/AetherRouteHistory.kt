@@ -2,9 +2,11 @@ package com.v2ray.ang.core
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.provider.Settings
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.core.AetherRouteRefresh.Companion.matchesEndpointFamily
 import com.v2ray.ang.dto.AetherEndpoint
 import com.v2ray.ang.enums.AetherIpVersion
 import com.v2ray.ang.enums.AetherProtocol
@@ -31,17 +33,42 @@ internal class AetherRouteHistory private constructor(context: Context, private 
     companion object {
         private val lock = Any()
         private const val LEARNED_ROUTES_KEY = "aether_learned_routes_v1"
+        private const val VERIFIED_BACKUPS_KEY = "aether_verified_backups_v1"
 
         fun forNetwork(asn: Long, protocol: AetherProtocol, transport: AetherTransport): LearnedRoutes? {
             if (asn !in 1..4_294_967_295L) return null
+            return learnedRoutes(LEARNED_ROUTES_KEY, asn.toString(), protocol, transport)
+        }
+
+        fun forProfileNetwork(context: Context, network: Network, guid: String, arguments: List<String>): LearnedRoutes? {
+            val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+            if (boot < 0) return null
+            return learnedRoutes(
+                VERIFIED_BACKUPS_KEY, digest("$boot:${network.networkHandle}:$guid"),
+                AetherCoreManager.protocolOf(arguments), AetherCoreManager.masqueTransportOf(arguments),
+            )
+        }
+
+        fun backupArguments(arguments: List<String>, candidates: List<AetherScanResult>, ipv6Only: Boolean): List<String>? {
+            val current = candidateOf(arguments)
+            return candidates.firstNotNullOfOrNull { candidate ->
+                if (!candidate.matchesEndpointFamily(ipv6Only)) return@firstNotNullOfOrNull null
+                val pinned = argumentsWithCandidate(arguments, candidate) ?: return@firstNotNullOfOrNull null
+                pinned.takeUnless { candidateOf(it) == current }
+            }
+        }
+
+        private fun learnedRoutes(
+            key: String, group: String, protocol: AetherProtocol, transport: AetherTransport,
+        ): LearnedRoutes {
             val carrier = if (protocol.overMasque) transport.type else "udp"
             return LearnedRoutes(
-                "$asn/${protocol.type}/$carrier",
+                "$group/${protocol.type}/$carrier",
                 protocol,
                 transport,
-                read = { MmkvManager.decodeSettingsString(LEARNED_ROUTES_KEY) },
+                read = { MmkvManager.decodeSettingsString(key) },
                 update = { transform ->
-                    if (!MmkvManager.updateSettingsString(LEARNED_ROUTES_KEY, transform)) {
+                    if (!MmkvManager.updateSettingsString(key, transform)) {
                         LogUtil.w(AppConfig.TAG, "Aether: could not persist learned routes")
                     }
                 },

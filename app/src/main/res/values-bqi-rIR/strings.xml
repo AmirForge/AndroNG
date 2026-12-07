@@ -261,7 +261,7 @@
 
     <string name="title_pref_vpn_interface_address">نشۊوی رابت VPN</string>
 
-    <string name="title_pref_vpn_mtu">VPN MTU (پؽش فرز 1500)</string>
+    <string name="title_pref_vpn_mtu">VPN MTU (پؽش فرز %1$d)</string>
 
 
     <string name="title_pref_domestic_dns">DNS موستقیم (اختیاری)</string>
@@ -597,6 +597,13 @@
     <string name="aether_lab_protocol">پروتکل</string>
     <string name="aether_lab_transport">حامل</string>
     <string name="aether_lab_masque_sni">نوم سرور MASQUE (SNI)</string>
+    <string name="aether_lab_masque_sni_winner">برندهٔ تست SNI</string>
+    <string name="aether_panel_sni">SNI پنل</string>
+    <string name="aether_panel_sni_default">پیش‌فرض (%1$s)</string>
+    <string name="aether_user_sni">SNI کاربر</string>
+    <string name="aether_scan_sni">اسکن SNI</string>
+    <string name="aether_sni_active">انتخاب اسکن اندپوینت: %1$s</string>
+    <string name="aether_sni_panel_priority">SNI پنل تغییر کرده. برای استفاده از انتخاب خودت، این کادر رو ویرایش کن یا دوباره اسکن بزن.</string>
     <string name="aether_lab_scan_mode">حالت اسکن</string>
     <string name="aether_lab_obfuscation">مبهم‌سازی</string>
     <string name="aether_lab_ip_version">نسخه IP</string>
@@ -920,4 +927,6 @@
     <string name="home_setup_failed">آماده‌سازی انجام نشد. اینترنت رو بررسی کنید و دوباره تلاش کنید.</string>
     <string name="home_setup_retry">تلاش دوباره</string>
     <string name="home_setup_choose">کانفیگ‌هاتون رو انتخاب کنید</string>
+    <string name="aether_sni_scan_failed">اسکن SNI نتونست اتصال سالمی تأیید کنه</string>
+    <string name="aether_sni_passing">SNIهای پاسخ‌دهنده: %1$s</string>
 </resources>

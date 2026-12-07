@@ -109,6 +109,11 @@ data class ProfileItem(
      * AppConfig.AETHER_MASQUE_SNI. Only a MASQUE tunnel takes it.
      */
     var aetherMasqueSni: String? = null,
+    var aetherTestedMasqueSni: String? = null,
+    var aetherTestedMasqueSniRevision: String? = null,
+    var aetherSharedMasqueSni: Boolean = false,
+    var aetherUserMasqueSni: String? = null,
+    var aetherUserMasqueSniRevision: String? = null,
     var aetherScanMode: String? = null,
     var aetherEndpointCount: Int? = null,
     var aetherSmartSelection: Boolean? = null,

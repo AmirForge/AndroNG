@@ -1,9 +1,70 @@
 package com.v2ray.ang.handler
 
+import com.v2ray.ang.core.AetherRouteRefresh.Companion.matchesEndpointFamily
+import com.v2ray.ang.core.AetherScanResult
+import com.v2ray.ang.core.AetherScanner
+import com.v2ray.ang.dto.AetherEndpoint
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.enums.AetherIpVersion
+import com.v2ray.ang.enums.AetherProtocol
+import com.v2ray.ang.enums.AetherTransport
+import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.extension.isGroupType
 
 internal object ProfileReplacement {
+
+    fun keepLatestAetherEndpoint(draft: ProfileItem, stored: ProfileItem): ProfileItem {
+        if (draft.configType != EConfigType.AETHER || stored.configType != EConfigType.AETHER) return draft
+        val withoutEndpoint = draft.copy(server = null, serverPort = null, aetherWiwOuter = null, aetherWiwInner = null)
+        val retained = retainAetherEndpoint(withoutEndpoint, listOf(stored.copy(remarks = draft.remarks)))
+        if (!hasEndpointInput(retained)) return draft
+        retained.aetherUserMasqueSni = draft.aetherUserMasqueSni
+        retained.aetherUserMasqueSniRevision = draft.aetherUserMasqueSniRevision
+        val count = AetherScanner.endpointCount(retained)
+        if (count > 1 && AetherIpVersion.fromString(stored.aetherIpVersion) == AetherIpVersion.fromString(draft.aetherIpVersion)) {
+            stored.aetherEndpoints?.takeIf { it.isNotEmpty() }?.let { retained.aetherEndpoints = it.take(count) }
+        }
+        return retained
+    }
+
+    fun retainAetherEndpoint(incoming: ProfileItem, previous: Collection<ProfileItem>): ProfileItem {
+        if (incoming.configType != EConfigType.AETHER || !incoming.aetherCommand.isNullOrBlank() ||
+            incoming.remarks.isBlank()
+        ) return incoming
+
+        val protocol = AetherProtocol.fromString(incoming.aetherProtocol)
+        val family = AetherIpVersion.fromString(incoming.aetherIpVersion)
+        val transport = AetherTransport.fromString(incoming.aetherTransport)
+        val matching = previous.asSequence().filter { old ->
+            old.configType == EConfigType.AETHER && old.subscriptionId == incoming.subscriptionId &&
+                isSameText(old.remarks, incoming.remarks) && old.aetherCommand.isNullOrBlank() &&
+                AetherProtocol.fromString(old.aetherProtocol) == protocol &&
+                (!protocol.overMasque || AetherTransport.fromString(old.aetherTransport) == transport) &&
+                old.aetherOutrole == incoming.aetherOutrole &&
+                old.aetherEmbeddedOutrole?.duplicateIdentity() == incoming.aetherEmbeddedOutrole?.duplicateIdentity() &&
+                old.aetherExitNode == incoming.aetherExitNode
+        }
+        val user = matching.firstOrNull { !it.aetherUserMasqueSni.isNullOrBlank() }
+        val retained = if (protocol.overMasque && incoming.aetherUserMasqueSni == null && user != null) {
+            incoming.copy(aetherUserMasqueSni = user.aetherUserMasqueSni, aetherUserMasqueSniRevision = user.aetherUserMasqueSniRevision)
+        } else incoming
+        if (hasEndpointInput(retained)) return retained
+        val donor = matching.mapNotNull { old ->
+            val outer = if (protocol.twoHops) AetherEndpoint.parse(old.aetherWiwOuter)
+                else AetherEndpoint.of(old.server, old.serverPort)
+            if (outer == null) return@mapNotNull null
+            val inner = if (protocol.twoHops) AetherEndpoint.parse(old.aetherWiwInner) else null
+            if (protocol.distinctHops && (inner == null || inner.host == outer.host)) return@mapNotNull null
+            AetherScanResult(outer, inner, transport = transport.takeIf { protocol.overMasque },
+                masqueSni = old.aetherTestedMasqueSni, masqueSniRevision = old.aetherTestedMasqueSniRevision,
+                sharedMasqueSni = old.aetherSharedMasqueSni)
+        }.firstOrNull { it.matchesEndpointFamily(family) } ?: return retained
+
+        return retained.copy().also { AetherScanner.applyScan(it, donor) }
+    }
+
+    private fun hasEndpointInput(profile: ProfileItem): Boolean =
+        !profile.server.isNullOrBlank() || !profile.aetherWiwOuter.isNullOrBlank() || !profile.aetherWiwInner.isNullOrBlank()
 
     /**
      * Finds the profile that should become selected after publishing a replacement batch.

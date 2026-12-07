@@ -33,6 +33,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 @SuppressLint("VpnServicePolicy")
 class CoreVpnService : VpnService(), ServiceControl {
     @Volatile private var mInterface: ParcelFileDescriptor? = null
+    @Volatile private var trafficLimiter: VpnTrafficLimiter? = null
     @Volatile private var isRunning = false
     @Volatile private var tun2SocksService: Tun2SocksControl? = null
     private val tun2SocksLock = Any()
@@ -102,7 +103,7 @@ class CoreVpnService : VpnService(), ServiceControl {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Interface not initialized")
             return
         }
-        if (!CoreServiceManager.startCoreLoop(vpnInterface)) {
+        if (!CoreServiceManager.startCoreLoop(trafficLimiter?.coreInterface ?: vpnInterface)) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to start core loop")
             stopAllService()
             return
@@ -146,13 +147,15 @@ class CoreVpnService : VpnService(), ServiceControl {
         } ?: return null
         val ready = withContext(Dispatchers.IO) {
             synchronized(tun2SocksLock) {
-                if (!stillCurrent() || mInterface !== replacement) return@synchronized false
-                val started = runTun2socks() && hasRunningRouteInterface()
-                if (!started) stopTun2socks()
-                started
+                if (!stillCurrent() || mInterface !== replacement) return@synchronized null
+                if (runTun2socks() && hasRunningRouteInterface()) {
+                    return@synchronized trafficLimiter?.coreInterface ?: replacement
+                }
+                stopTun2socks()
+                null
             }
         }
-        if (ready) return replacement
+        if (ready != null) return ready
         withContext(Dispatchers.Main.immediate) {
             if (stillCurrent() && mInterface === replacement) closeVpnInterface()
         }
@@ -229,11 +232,25 @@ class CoreVpnService : VpnService(), ServiceControl {
             mInterface = establishFallingBackToIpv4(ipv6, { builder.establish()!! }, ::establishWithoutIpv6) { e ->
                 LogUtil.w(AppConfig.TAG, "StartCore-VPN: establishing the VPN interface with IPv6 failed, trying without IPv6, guid=${MmkvManager.getSelectServer()}", e)
             }
+            val download = MmkvManager.decodeSettingsString(AppConfig.PREF_VPN_DOWNLOAD_LIMIT_MBPS)?.toIntOrNull()
+                ?.coerceAtLeast(0) ?: 0
+            val upload = MmkvManager.decodeSettingsString(AppConfig.PREF_VPN_UPLOAD_LIMIT_MBPS)?.toIntOrNull()
+                ?.coerceAtLeast(0) ?: 0
+            if (download != 0 || upload != 0) {
+                trafficLimiter = VpnTrafficLimiter.open(requireNotNull(mInterface), download, upload) { limiter, error ->
+                    mainExecutor.execute {
+                        if (trafficLimiter !== limiter || !isRunning) return@execute
+                        LogUtil.e(AppConfig.TAG, "VPN packet forwarding failed", error)
+                        stopAllService()
+                    }
+                }
+            }
             isRunning = true
             return true
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: setting up the VPN interface failed, guid=${MmkvManager.getSelectServer()}", e)
             if (stopOnFailure) stopAllService()
+            else closeVpnInterface()
         }
         return false
     }
@@ -365,7 +382,7 @@ class CoreVpnService : VpnService(), ServiceControl {
         if (SettingsManager.isUsingHevTun()) {
             tun2SocksService = TProxyService(
                 context = applicationContext,
-                vpnInterface = vpnInterface,
+                vpnInterface = trafficLimiter?.coreInterface ?: vpnInterface,
                 isRunningProvider = { isRunning },
                 restartCallback = { runTun2socks() }
             )
@@ -382,6 +399,9 @@ class CoreVpnService : VpnService(), ServiceControl {
     }
 
     private fun closeVpnInterface() {
+        val limiter = trafficLimiter
+        trafficLimiter = null
+        limiter?.close()
         val oldInterface = mInterface ?: return
         mInterface = null
         try {

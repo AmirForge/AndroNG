@@ -188,8 +188,9 @@ fun MainScreen(
 
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    var showSearch by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    val searchQuery = uiState.searchQuery
+    val showSearch = searchExpanded || searchQuery.isNotEmpty()
     var showScanModes by rememberSaveable { mutableStateOf(false) }
     var showDelAllConfirm by remember { mutableStateOf(false) }
     var showDelDuplicateConfirm by remember { mutableStateOf(false) }
@@ -452,16 +453,12 @@ fun MainScreen(
                     refreshingEndpoints = uiState.refreshingAllEndpoints,
                     showSearch = showSearch,
                     searchQuery = searchQuery,
-                    onSearchQueryChange = { query: String ->
-                        searchQuery = query
-                        onAction(MainAction.Search(query))
-                    },
+                    onSearchQueryChange = { onAction(MainAction.Search(it)) },
                     onSearchClose = {
-                        searchQuery = ""
                         onAction(MainAction.Search(""))
-                        showSearch = false
+                        searchExpanded = false
                     },
-                    onSearchToggle = { show: Boolean -> showSearch = show },
+                    onSearchToggle = { show -> searchExpanded = show },
                     onMenuClick = { scope.launch { drawerState.open() } },
                     onAction = { action ->
                         if (action == MainAction.RefreshAllAetherEndpoints) showScanModes = true else onAction(action)

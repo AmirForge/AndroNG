@@ -35,6 +35,8 @@ object AppConfig {
     const val PREF_VPN_BYPASS_LAN = "pref_vpn_bypass_lan"
     const val PREF_VPN_INTERFACE_ADDRESS_CONFIG_INDEX = "pref_vpn_interface_address_config_index"
     const val PREF_VPN_MTU = "pref_vpn_mtu"
+    const val PREF_VPN_DOWNLOAD_LIMIT_MBPS = "pref_vpn_download_limit_mbps"
+    const val PREF_VPN_UPLOAD_LIMIT_MBPS = "pref_vpn_upload_limit_mbps"
     const val PREF_ROUTING_DOMAIN_STRATEGY = "pref_routing_domain_strategy"
     const val PREF_ROUTING_RULESET = "pref_routing_ruleset"
     const val PREF_MUX_ENABLED = "pref_mux_enabled"
@@ -170,7 +172,7 @@ object AppConfig {
     const val IP_API_URL = "https://api.ip.sb/geoip"
 
     /** DNS server addresses. */
-    const val DNS_PROXY = "https://8.8.8.8/dns-query"
+    const val DNS_PROXY = "https://cloudflare-dns.com/dns-query"
     const val DNS_DIRECT = "localhost"
     const val DNS_VPN = "8.8.8.8"
     const val GEOSITE_PRIVATE = "geosite:private"
@@ -243,6 +245,9 @@ object AppConfig {
     const val MSG_AETHER_ACTIVE_ENDPOINT = 36
     const val MSG_AETHER_CARD_REFRESH = 37
     const val MSG_AETHER_CARD_REFRESH_RESULT = 38
+    const val MSG_MANAGED_RADAR_RESULT = 39
+    const val MSG_AETHER_ACTIVE_SNI = 40
+    const val MSG_MANAGED_RADAR_APPLY = 42
     const val MSG_STATE_STOP = 4
     const val MSG_STATE_STOP_SUCCESS = 41
     const val MSG_STATE_RESTART = 5
@@ -296,7 +301,7 @@ object AppConfig {
 
     /** Give a good name to this, IDK*/
     const val VPN = "VPN"
-    const val VPN_MTU = 1500
+    const val VPN_MTU = 1450
 
     /** Root (system-wide) mode runtime constants. */
     const val ROOT_RUNTIME_DIR = "sys_cache"

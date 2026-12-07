@@ -131,19 +131,20 @@ internal data class AetherSpeedSettings(
                 requireNotNull(if (ranking == "latency") sample.pingMs else sample.connectionMs)
             }
             val scores = candidates.map(metric).distinct().sortedDescending().withIndex().associate { it.value to it.index }
-            return candidates.sortedWith(compareBy(metric).thenByDescending { sampleOf(it).downloadMbps })
-                .map { it to scores.getValue(metric(it)) }
+            return candidates.map { it to (scores.getValue(metric(it)) + sampleOf(it).instagramPoints) }
+                .sortedWith(compareByDescending<Pair<T, Int>> { it.second }
+                    .thenBy { metric(it.first) }.thenByDescending { sampleOf(it.first).downloadMbps })
         }
         val fastest = candidates.minOfOrNull { requireNotNull(sampleOf(it).connectionMs) } ?: return emptyList()
         val downloadRanks = candidates.map { requireNotNull(sampleOf(it).downloadMbps) }
             .distinct().sorted().withIndex().associate { it.value to it.index }
         return candidates.map { candidate ->
             val sample = sampleOf(candidate)
-            // Each higher download tier outweighs both tie-break bonuses combined.
+            // Download tiers keep their existing weight. The debug media check adds a point.
             val downloadPoints = 3 * downloadRanks.getValue(requireNotNull(sample.downloadMbps))
             val connectionPoints = if (requireNotNull(sample.connectionMs) - fastest <= 250) 1 else 0
             val uploadPoints = if (uploadKb > 0 && (sample.uploadMbps ?: 0.0) >= 2.0) 1 else 0
-            candidate to (connectionPoints + downloadPoints + uploadPoints)
+            candidate to (connectionPoints + downloadPoints + uploadPoints + sample.instagramPoints)
         }.sortedWith(compareByDescending<Pair<T, Int>> { it.second }
             .thenBy { sampleOf(it.first).connectionMs }
             .thenByDescending { sampleOf(it.first).uploadMbps })
@@ -164,7 +165,8 @@ internal data class AetherSpeedSettings(
             report(if (best == null) "baseline_incomplete_keep_active" else "baseline_incomplete_try_verified_candidate", ranked)
             return best?.let { (index, _) -> candidates[index - 1] }
         }
-        val order = samples.indices.toList().let { if (keepOnTie) it else it.drop(1) + 0 }
+        val order = samples.indices.filter { it == 0 || !current.rejectInstagramRegression(samples[it]) }
+            .let { if (keepOnTie) it else it.drop(1) + 0 }
         val ranked = rank(order) { samples[it] }
         val best = ranked.firstOrNull()?.first ?: run {
             report("no_eligible_sample", ranked)
@@ -191,7 +193,9 @@ internal data class AetherSpeedSettings(
         sampleOf: (T) -> AetherSpeedSample,
     ): Pair<T, Boolean>? {
         val samples = listOf(current) + candidates.map(sampleOf)
-        val ranked = rankPool(samples.indices.filter { accepts(samples[it]) }) { samples[it] }
+        val ranked = rankPool(samples.indices.filter {
+            accepts(samples[it]) && (it == 0 || !current.rejectInstagramRegression(samples[it]))
+        }) { samples[it] }
         val alternative = ranked.firstOrNull { it.first != 0 }
         if (alternative == null) {
             report("no_verified_alternative", ranked)
@@ -259,7 +263,13 @@ internal data class AetherSpeedSample(
     val uploadStatus: String? = null,
     val uploadHttpError: Int? = null,
     val uploadedBytes: Long? = null,
-)
+    val instagramPassed: Boolean? = null,
+) {
+    val instagramPoints: Int get() = if (instagramPassed == true) 1 else 0
+
+    fun rejectInstagramRegression(candidate: AetherSpeedSample): Boolean =
+        instagramPassed == true && candidate.instagramPassed == false
+}
 
 internal data class AetherSpeedResult(
     val route: AetherScanResult,

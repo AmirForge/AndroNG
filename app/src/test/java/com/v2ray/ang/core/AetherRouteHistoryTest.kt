@@ -85,6 +85,18 @@ class AetherRouteHistoryTest {
     }
 
     @Test
+    fun `backup skips the primary and incompatible endpoints`() {
+        val flags = listOf("--protocol", "masque", "--h2", "--ip", "v4")
+        val primary = flags + listOf("--peer", "192.0.2.1:443")
+        val wrongCarrier = route(2).copy(transport = AetherTransport.HTTP3)
+        val wrongFamily = route(3).copy(endpoint = AetherEndpoint("2001:db8::1", 443))
+        val candidates = listOf(route(1), wrongCarrier, wrongFamily)
+        assertNull(AetherRouteHistory.backupArguments(primary, candidates, ipv6Only = false))
+        val backup = AetherRouteHistory.backupArguments(primary, candidates + route(4), ipv6Only = false)
+        assertEquals(flags + listOf("--peer", "192.0.2.4:443"), backup)
+    }
+
+    @Test
     fun `the WireGuard inner peer never moves to a different profile gateway's inner peer`() {
         val peer = AetherEndpoint("192.0.2.8", 2408)
         val flags = listOf("--protocol", "gool", "--h2", "--ip", "v4", "--gool-peer", peer.toString())

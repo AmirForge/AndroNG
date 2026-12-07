@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewModelScope
 import com.v2ray.ang.R
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.core.AetherCoreManager
 import com.v2ray.ang.core.AetherExitNode
 import com.v2ray.ang.core.AetherIdentity
@@ -15,6 +16,11 @@ import com.v2ray.ang.core.AetherIdentityManager
 import com.v2ray.ang.core.AetherKey
 import com.v2ray.ang.core.AetherKeys
 import com.v2ray.ang.core.AetherKeysSettings
+import com.v2ray.ang.core.AetherRegistrationExperiment
+import com.v2ray.ang.core.AetherRegistrationException
+import com.v2ray.ang.core.AetherRegistrationFailure
+import com.v2ray.ang.core.AetherRegistrationMode
+import com.v2ray.ang.core.AetherRegistrationReport
 import com.v2ray.ang.core.ExitNodeOutbound
 import com.v2ray.ang.enums.AetherFingerprint
 import com.v2ray.ang.enums.AetherKeyKind
@@ -41,13 +47,22 @@ sealed interface AetherKeysNotice {
     data class Invalid(@StringRes val message: Int, val args: List<String> = emptyList()) : AetherKeysNotice
 }
 
+internal sealed interface AetherRegistrationState {
+    data object Running : AetherRegistrationState
+    data object Failed : AetherRegistrationState
+    data class Diagnostic(val reason: AetherRegistrationFailure) : AetherRegistrationState
+    data class Ready(val report: AetherRegistrationReport) : AetherRegistrationState
+}
+
 /**
  * The page that gets new WARP keys: its settings, which are its own and no profile's, the run of the core that
  * registers the keys, and the log of that run and of the keys in use.
  */
-class AetherKeysViewModel(
+class AetherKeysViewModel internal constructor(
     application: Application,
     private val source: AetherKeysSource,
+    private val registerAccount: suspend (AetherRegistrationMode, String, String) -> AetherRegistrationReport? =
+        { mode, team, credential -> AetherRegistrationExperiment.register(application, mode, team, credential) },
 ) : BaseViewModel(application) {
 
     private val _isCoreAvailable = MutableStateFlow(true)
@@ -62,6 +77,36 @@ class AetherKeysViewModel(
 
     private val _isRenewing = MutableStateFlow(false)
     val isRenewing: StateFlow<Boolean> = _isRenewing.asStateFlow()
+
+    private val _registrationExperiments =
+        MutableStateFlow<Map<AetherRegistrationMode, AetherRegistrationState>>(emptyMap())
+    internal val registrationExperiments = _registrationExperiments.asStateFlow()
+
+    internal fun registerExperiment(mode: AetherRegistrationMode, team: String, credential: String) {
+        if (!BuildConfig.DEBUG || AetherRegistrationState.Running in _registrationExperiments.value.values) return
+        val normalizedTeam = when (mode) {
+            AetherRegistrationMode.WARP_PLUS -> ""
+            AetherRegistrationMode.ZERO_TRUST -> AetherRegistrationExperiment.teamName(team)
+        }
+        if (normalizedTeam == null || credential.isBlank()) {
+            _registrationExperiments.update { it + (mode to AetherRegistrationState.Failed) }
+            return
+        }
+        _registrationExperiments.update { it + (mode to AetherRegistrationState.Running) }
+        viewModelScope.launch {
+            val state = try {
+                registerAccount(mode, normalizedTeam, credential.trim())?.let { AetherRegistrationState.Ready(it) }
+                    ?: AetherRegistrationState.Failed
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: AetherRegistrationException) {
+                AetherRegistrationState.Diagnostic(error.reason)
+            } catch (_: Exception) {
+                AetherRegistrationState.Failed
+            }
+            _registrationExperiments.update { it + (mode to state) }
+        }
+    }
 
     /** The daemon's live Aether session, if any; the keys it uses must not change under it. */
     private val _session = MutableStateFlow<AetherSession?>(null)

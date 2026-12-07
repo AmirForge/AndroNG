@@ -39,6 +39,17 @@ class ReloadOutcomeTest {
     }
 
     @Test
+    fun `saving a confirmed endpoint keeps its key and the persisted configuration on reload`() {
+        val before = AetherCore(listOf("--h2"))
+        val active = AetherCore(listOf("--h2", "--ip", "ipv4", "--peer", "192.0.2.2:443"))
+        val saved = AetherCore(listOf("--peer", "192.0.2.2:443", "--h2"))
+        val keys = File("aether-refresh-1")
+
+        assertEquals(ReloadOutcome.RetainedAetherRoute(saved, keys), ReloadOutcome.retainAetherRoute(saved, before, active, keys))
+        assertNull(ReloadOutcome.retainAetherRoute(saved.copy(arguments = saved.arguments - "--h2"), before, active, keys))
+    }
+
+    @Test
     fun aReloadThatBroughtXrayBackLeavesTheServiceRunning() {
         assertEquals(ReloadOutcome.KEEP_RUNNING, ReloadOutcome.of(coreRunning = true, stoppedMeanwhile = false))
     }

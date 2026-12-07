@@ -724,9 +724,10 @@ class QuickAetherProfileTest {
 
     @Test
     fun `verified radar shares one tested winner and budget across compatible profiles`() = runTest {
-        val profile = ProfileItem.create(EConfigType.AETHER).copy(aetherProtocol = "masque", aetherEndpointCount = 2)
+        val profile = ProfileItem.create(EConfigType.AETHER).copy(aetherProtocol = "masque", aetherTransport = "h2", aetherEndpointCount = 2)
         whenever(profiles.loadProfile("a")).thenReturn(profile)
-        whenever(profiles.loadProfile("b")).thenReturn(profile.copy(remarks = "another profile"))
+        whenever(profiles.loadProfile("b")).thenReturn(profile.copy(remarks = "another profile", subscriptionId = "_andromeda_free"))
+        whenever(profiles.loadProfile("c")).thenReturn(profile.copy(subscriptionId = "_andromeda_pro", server = "192.0.2.31", serverPort = "443"))
         val winner = checkNotNull(com.v2ray.ang.core.AetherScanner.decode("h2@192.0.2.3:443"))
         var scans = 0
         val scanner = object : AetherEditorSource by editor {
@@ -742,14 +743,14 @@ class QuickAetherProfileTest {
             }
         }
         val refresh = QuickAetherProfile(keys, scanner, profiles, storeBatchRefreshed = { updates ->
-            assertEquals(setOf("a", "b"), updates.keys)
+            assertEquals(setOf("a", "b", "c"), updates.keys)
             assertTrue(updates.values.all { it.second.server == "192.0.2.3" })
             true
         })
-        val result = refresh.refreshAll(listOf("a", "b"), AetherScanMode.IRONCLAD,
+        val result = refresh.refreshAll(listOf("a", "b", "c"), AetherScanMode.IRONCLAD,
             startedNanos = System.nanoTime() - TimeUnit.SECONDS.toNanos(8)) {}
         assertEquals(1, scans)
-        assertEquals(listOf("a", "b"), result.guids)
+        assertEquals(listOf("a", "b", "c"), result.guids)
         assertNull(result.error)
     }
 
@@ -782,17 +783,38 @@ class QuickAetherProfileTest {
     }
 
     @Test
+    fun `a panel scan with no verified result preserves the configured endpoint`() = runTest {
+        val profile = ProfileItem.create(EConfigType.AETHER).copy(
+            aetherProtocol = "masque", aetherTransport = "h2", server = "192.0.2.1", serverPort = "443",
+        )
+        whenever(profiles.loadProfile("a")).thenReturn(profile)
+        val scanner = object : AetherEditorSource by editor {
+            override fun radarBudgetMs(profile: ProfileItem, verified: Boolean): Long = 15_000
+
+            override suspend fun scanVerifiedFromRadar(
+                profile: ProfileItem, verified: Boolean, ipv6Only: Boolean, budgetMs: Long,
+            ): AetherScanResult? = null
+        }
+        val refresh = QuickAetherProfile(keys, scanner, profiles, storeBatchRefreshed = { error("Unexpected endpoint update") })
+        val result = refresh.refreshManagedRadar(listOf("a"), AetherScanMode.TURBO, ipv6Only = false)
+        assertTrue(result.guids.isEmpty())
+        assertEquals(listOf("a"), result.failedGuids)
+        assertNull(result.error)
+    }
+
+    @Test
     fun `restored profiles request preparation only when protocol identity files are missing`() = runTest {
-        whenever(profiles.loadProfile("a")).thenReturn(ProfileItem.create(EConfigType.AETHER))
+        val restored = ProfileItem.create(EConfigType.AETHER).copy(server = "192.0.2.1", serverPort = "443")
+        whenever(profiles.loadProfile("a")).thenReturn(restored)
         whenever(editor.missingKeys(any())).thenReturn(listOf("missing"))
-        assertTrue(creator.needsKeys("a"))
+        assertTrue(creator.needsPreparation("a"))
         whenever(editor.missingKeys(any())).thenReturn(emptyList())
-        assertFalse(creator.needsKeys("a"))
-        whenever(profiles.loadProfile("pending")).thenReturn(ProfileItem.create(EConfigType.AETHER).copy(aetherSetupPending = true))
-        assertTrue(creator.needsKeys("pending"))
+        assertFalse(creator.needsPreparation("a"))
+        whenever(profiles.loadProfile("pending")).thenReturn(restored.copy(aetherSetupPending = true))
+        assertTrue(creator.needsPreparation("pending"))
         whenever(profiles.loadProfile("other")).thenReturn(ProfileItem.create(EConfigType.VLESS))
-        assertFalse(creator.needsKeys("other"))
-        assertFalse(creator.needsKeys("removed"))
+        assertFalse(creator.needsPreparation("other"))
+        assertFalse(creator.needsPreparation("removed"))
         verifyNoInteractions(keys)
     }
 

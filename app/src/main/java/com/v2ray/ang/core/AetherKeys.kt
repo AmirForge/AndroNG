@@ -101,8 +101,12 @@ object AetherKeys {
         settings.command.isNotBlank() && settings.command.trim() != builtCommand(settings)
 
     /** The arguments a run of [settings] starts the core with: those of the command written by hand, or the settings'. */
-    fun runArguments(settings: AetherKeysSettings): List<String> =
-        if (isCustom(settings)) AetherCore.argumentsOf(settings.command) else arguments(settings)
+    fun runArguments(settings: AetherKeysSettings): List<String> {
+        val policy = ManagedConnectionPolicy.selectedPolicy()
+        val effective = policy?.registration(settings) ?: settings
+        val args = if (isCustom(effective)) AetherCore.argumentsOf(effective.command) else arguments(effective)
+        return policy?.tlsArguments(args, "configEnrollTlsArgs") ?: args
+    }
 
     /** The keys [arguments] register, read as the core reads them: the word after the last --register; null without one it takes. */
     fun kindOf(arguments: List<String>): AetherKeyKind? =
@@ -117,7 +121,7 @@ object AetherKeys {
      */
     fun problem(settings: AetherKeysSettings): Problem? {
         if (!AetherExit.takesFinalMask(settings.finalMask)) return Problem.INVALID_FINAL_MASK
-        if (isCustom(settings)) return Problem.INVALID_COMMAND.takeIf { kindOf(runArguments(settings)) == null }
+        if (isCustom(settings)) return Problem.INVALID_COMMAND.takeIf { kindOf(AetherCore.argumentsOf(settings.command)) == null }
         val address = settings.enrollAddress.trim()
         if (address.isNotEmpty() && !isEnrollAddress(address)) return Problem.INVALID_ENROLL_ADDRESS
         // The core checks --api-sni and --api-host as it checks --masque-sni.

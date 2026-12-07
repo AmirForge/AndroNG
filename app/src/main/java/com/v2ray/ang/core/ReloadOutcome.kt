@@ -36,7 +36,8 @@ internal enum class ReloadOutcome {
     companion object {
         /**
          * A confirmed refresh owns its endpoint and identity together. An unchanged profile keeps
-         * both on reload, including repeated handovers. A rebuilt or edited profile uses its own core.
+         * both on reload, including repeated handovers. Once the same endpoint is saved, the freshly
+         * built core already points to it and can keep the live key while applying its own settings.
          */
         internal fun retainAetherRoute(
             configured: AetherCore?,
@@ -44,8 +45,16 @@ internal enum class ReloadOutcome {
             active: AetherCore?,
             activeKeys: File?,
         ): RetainedAetherRoute? {
-            if (configured == null || configured != previousConfigured || active == null || activeKeys == null) return null
-            return RetainedAetherRoute(active.copy(alternatives = emptyList()), activeKeys)
+            if (configured == null || active == null || activeKeys == null) return null
+            if (configured == previousConfigured) {
+                return RetainedAetherRoute(active.copy(alternatives = emptyList()), activeKeys)
+            }
+            val savedEndpoint = AetherRouteHistory.candidateOf(configured.arguments) ?: return null
+            if (savedEndpoint != AetherRouteHistory.candidateOf(active.arguments) ||
+                AetherCoreManager.protocolOf(configured.arguments) != AetherCoreManager.protocolOf(active.arguments) ||
+                configured.exit != active.exit
+            ) return null
+            return RetainedAetherRoute(configured.copy(alternatives = emptyList()), activeKeys)
         }
 
 
