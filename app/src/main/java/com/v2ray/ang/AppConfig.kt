@@ -41,6 +41,9 @@ object AppConfig {
     const val PREF_ROUTING_RULESET = "pref_routing_ruleset"
     const val PREF_MUX_ENABLED = "pref_mux_enabled"
     const val PREF_AETHER_FAST_CONNECT = "pref_aether_fast_connect"
+    // Keep the storage keys used by the debug lab so existing selections carry forward.
+    const val PREF_AETHER_H2_INCREMENTAL_SEND = "debug_outrole_lab_h2_incremental"
+    const val PREF_AETHER_H2_RETAIN_PACKETS = "debug_outrole_lab_retain_packets"
     const val PREF_MUX_CONCURRENCY = "pref_mux_concurrency"
     const val PREF_MUX_XUDP_CONCURRENCY = "pref_mux_xudp_concurrency"
     const val PREF_MUX_XUDP_QUIC = "pref_mux_xudp_quic"
@@ -105,6 +108,7 @@ object AppConfig {
     /** The exit countries Psiphon last reported it can leave from, ISO codes comma separated; see PsiphonServerList. */
     const val PREF_PSIPHON_REGIONS = "pref_psiphon_regions"
     const val PREF_USE_HEV_TUNNEL = "pref_use_hev_tunnel_v2"
+    const val DEFAULT_USE_HEV_TUNNEL = true
     const val PREF_HEV_TUNNEL_LOGLEVEL = "pref_hev_tunnel_loglevel"
     const val PREF_HEV_TUNNEL_RW_TIMEOUT = "pref_hev_tunnel_rw_timeout_v2"
     const val PREF_UPDATE_SUBSCRIPTION = "pref_update_subscription"
@@ -162,6 +166,8 @@ object AppConfig {
     const val DELAY_TEST_URL = "http://www.gstatic.com/generate_204"
     const val DELAY_TEST_URL2 = "https://www.google.com/generate_204"
     const val DELAY_TEST_URL_CLOUDFLARE = "https://cp.cloudflare.com/generate_204"
+    const val YOUTUBE_REACHABILITY_URL = "https://www.youtube.com/generate_204"
+    const val INSTAGRAM_REACHABILITY_URL = "https://www.instagram.com/favicon.ico"
     const val OBSERVATORY_LEAST_PING_INTERVAL = "3m"
     const val OBSERVATORY_LEAST_LOAD_INTERVAL = "5m"
     const val OBSERVATORY_LEAST_LOAD_METHOD = "HEAD"
@@ -197,7 +203,13 @@ object AppConfig {
     const val PORT_LOCAL_DNS = "10853"
     const val PORT_SOCKS = "10808"
     const val PORT_AETHER_SOCKS = "10819"
-    const val AETHER_DEFAULT_FINAL_MASK = """{"tcp":[{"type":"merge","settings":{"times":10,"delayMs":30,"maxBytes":16384}}]}"""
+    const val AETHER_DEFAULT_FINAL_MASK = """{"tcp":[{"type":"merge","settings":{"times":5,"delayMs":5,"maxBytes":16384}}]}"""
+    private const val AETHER_PREVIOUS_FINAL_MASK = """{"tcp":[{"type":"merge","settings":{"times":10,"delayMs":30,"maxBytes":16384}}]}"""
+
+    fun migrateAetherFinalMask(mask: String?): String? =
+        if (mask == AETHER_PREVIOUS_FINAL_MASK) AETHER_DEFAULT_FINAL_MASK else mask
+    const val AETHER_DEFAULT_FRAGMENT_SIZE = "128-192"
+    const val AETHER_DEFAULT_FRAGMENT_DELAY = "1-2"
 
     /** v2meda: where the Aether core asks for the ECH key, and the domain whose key it takes, unless a profile names others. */
     const val AETHER_ECH_DNS = "udp://1.1.1.1"
@@ -227,6 +239,11 @@ object AppConfig {
     const val DEFAULT_HEV_TUNNEL_LOGLEVEL = "warn"
     const val DEFAULT_MUX_ENABLED = true
     const val DEFAULT_AETHER_FAST_CONNECT = true
+    const val DEFAULT_AETHER_H2_INCREMENTAL_SEND = true
+    const val DEFAULT_AETHER_H2_RETAIN_PACKETS = true
+    const val DEFAULT_AETHER_TCP_RECEIVE_BUFFER_KIB = 2048
+    const val DEFAULT_AETHER_TCP_SEND_BUFFER_KIB = 1024
+    const val DEFAULT_AETHER_DOWNLOAD_TEST_CONNECTIONS = 4
     const val DEFAULT_MUX_XUDP_CONCURRENCY = "4"
 
     /** Message constants for communication. */
@@ -248,6 +265,9 @@ object AppConfig {
     const val MSG_MANAGED_RADAR_RESULT = 39
     const val MSG_AETHER_ACTIVE_SNI = 40
     const val MSG_MANAGED_RADAR_APPLY = 42
+    const val MSG_AETHER_LIVE_SWITCH = 43
+    const val MSG_AETHER_ROUTE_SWITCHED = 44
+    const val MSG_AETHER_CONNECTED_RADAR = 45
     const val MSG_STATE_STOP = 4
     const val MSG_STATE_STOP_SUCCESS = 41
     const val MSG_STATE_RESTART = 5
@@ -301,7 +321,7 @@ object AppConfig {
 
     /** Give a good name to this, IDK*/
     const val VPN = "VPN"
-    const val VPN_MTU = 1450
+    const val VPN_MTU = 1400
 
     /** Root (system-wide) mode runtime constants. */
     const val ROOT_RUNTIME_DIR = "sys_cache"

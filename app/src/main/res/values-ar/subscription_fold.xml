@@ -1,0 +1,7 @@
+<resources>
+    <string name="fold_main">الرئيسية</string>
+    <string name="fold_hamrah">همراه</string>
+    <string name="fold_irancell">إيرانسل</string>
+    <string name="fold_expand">توسيع</string>
+    <string name="fold_collapse">طي</string>
+</resources>

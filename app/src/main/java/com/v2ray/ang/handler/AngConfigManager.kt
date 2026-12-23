@@ -4,12 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.text.TextUtils
 import com.v2ray.ang.AppConfig
-import com.v2ray.ang.core.AetherExit
+import com.v2ray.ang.core.ManagedConnectionPolicy
 import com.v2ray.ang.core.CoreConfigManager
 import com.v2ray.ang.core.CoreOutboundBuilder
 import com.v2ray.ang.core.ExitNodeOutbound
 import com.v2ray.ang.core.TlsSettingsCheck
-import com.v2ray.ang.dto.ByName
 import com.v2ray.ang.dto.SubscriptionUpdateResult
 import com.v2ray.ang.dto.UrlContentRequest
 import com.v2ray.ang.dto.entities.ProfileItem
@@ -144,7 +143,7 @@ object AngConfigManager {
      */
     fun shareFullContent2Clipboard(context: Context, guid: String?): Int {
         try {
-            if (guid == null) return -1
+            if (guid == null || MmkvManager.decodeServerConfig(guid)?.isManagedTlsRestricted() != false) return -1
             val result = CoreConfigManager.getV2rayConfig(context, guid)
             if (result.status) {
                 Utils.setClipboard(context, result.content)
@@ -166,22 +165,26 @@ object AngConfigManager {
      */
     private fun shareConfig(guid: String, prepareAetherOnImport: Boolean = false): String {
         try {
-            val config = MmkvManager.decodeServerConfig(guid) ?: return ""
+            val stored = MmkvManager.decodeServerConfig(guid) ?: return ""
+            if (stored.isManagedTlsRestricted()) return ""
+            val config = ManagedConnectionPolicy.effectiveProfile(stored)
 
             if (config.configType == EConfigType.AETHER &&
-                (prepareAetherOnImport || config.aetherEmbeddedOutrole != null || !config.aetherOutrole.isNullOrBlank())
+                (prepareAetherOnImport || config.aetherEmbeddedOutrole != null ||
+                    config.aetherEmbeddedExitNode != null || !config.aetherOutrole.isNullOrBlank())
             ) {
-                val name = config.aetherOutrole?.trim().orEmpty()
-                val outrole = config.aetherEmbeddedOutrole ?: name.takeIf(String::isNotEmpty)?.let {
-                    (AetherExit.nodeProfile(it) as? ByName.One)?.value ?: return ""
-                }
+                val (entry, unresolved) = com.v2ray.ang.core.CoreConfigContextBuilder.resolveAetherOutrole(
+                    com.v2ray.ang.dto.entities.ProfileEntry(guid, config), SettingsManager::findProfileEntryViaRemarks,
+                )
+                if (unresolved != null) return ""
+                val outrole = entry?.profile
                 if (outrole != null && CoreOutboundBuilder.outroleOutboundOf(CoreOutboundBuilder.convert(outrole)) !is ExitNodeOutbound.Built) {
                     return ""
                 }
                 return AetherSetupLink.encode(config, outrole)
             }
 
-            return config.configType.protocolScheme + when (config.configType) {
+            val uri = config.configType.protocolScheme + when (config.configType) {
                 EConfigType.VMESS -> VmessFmt.toUri(config)
                 EConfigType.SHADOWSOCKS -> ShadowsocksFmt.toUri(config)
                 EConfigType.SOCKS -> SocksFmt.toUri(config)
@@ -191,8 +194,9 @@ object AngConfigManager {
                 EConfigType.HYSTERIA2 -> Hysteria2Fmt.toUri(config)
                 EConfigType.MASQUE -> MasqueFmt.toUri(config)
                 EConfigType.AETHER -> AetherFmt.toUri(config)
-                else -> {}
+                else -> return ""
             }
+            return if (config.dialMode.isNullOrBlank()) uri else AetherSetupLink.wrapProfile(uri)
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to share config for GUID: $guid", e)
             return ""
@@ -465,8 +469,9 @@ object AngConfigManager {
                 return null
             }
 
+            val link = AetherSetupLink.unwrapProfile(str) ?: str
             val config = configFmtParsers.firstNotNullOfOrNull { (scheme, parser) ->
-                if (str.startsWith(scheme)) parser(str) else null
+                if (link.startsWith(scheme)) parser(link) else null
             }
 
             if (config == null || (config.configType == EConfigType.AETHER && AetherFmt.usesRemovedCarrier(config))) {
@@ -670,7 +675,9 @@ object AngConfigManager {
      * @return The number of configurations parsed.
      */
     private fun parseConfigViaSub(server: String?, subid: String, append: Boolean): Int {
-        var count = parseBatchConfig(Utils.decode(server), subid, append)
+        val source = server?.trimStart().orEmpty()
+        val plain = "://" in source || source.startsWith('{') || source.startsWith('[')
+        var count = if (plain) 0 else parseBatchConfig(Utils.decode(server), subid, append)
         if (count <= 0) {
             count = parseBatchConfig(server, subid, append)
         }

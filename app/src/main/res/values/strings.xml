@@ -445,6 +445,9 @@
     <string name="routing_settings_outbound_tag" translatable="false">outboundTag</string>
 
     <string name="connection_test_pending">Check connectivity</string>
+    <string name="spoof_policy_title">Best from this list</string>
+    <string name="aether_auto_select_title">Auto-select</string>
+    <string name="spoof_policy_lowest_ping" translatable="false">Lowest ping</string>
     <string name="connection_test_testing">Testing…</string>
     <string name="connection_test_testing_count">Testing %d configs…</string>
     <string name="connection_test_available">Connection succeeded in %1$s</string>
@@ -658,6 +661,31 @@
     <string name="toast_profile_custom_not_fallback">\"%1$s\" is a custom configuration, and a custom configuration cannot be a fallback outbound; choose another profile</string>
     <string name="aether_keys_hint_fragment">Sends the ClientHello of the calls to the WARP API in pieces, for networks that filter the name of the API</string>
     <string name="aether_lab_fragment">Fragment ClientHello</string>
+    <string name="aether_tcp_receive_buffer_kib">Aether TCP receive buffer (KiB)</string>
+    <string name="aether_tcp_send_buffer_kib">Aether TCP send buffer (KiB)</string>
+    <string name="outrole_lab_title">Outrole download lab</string>
+    <string name="outrole_lab_intro">Connect the Aether profile with outrole port 25895. The test downloads through the active local proxy and collects matching H2 and TCP logs. Pause other downloads for a clearer comparison.</string>
+    <string name="outrole_lab_size">Download size (MiB)</string>
+    <string name="outrole_lab_url">Test file URL</string>
+    <string name="outrole_lab_url_hint">Enter a direct HTTP or HTTPS file URL, or leave blank for Cloudflare.</string>
+    <string name="outrole_lab_invalid_url">Enter a valid HTTP or HTTPS file URL.</string>
+    <string name="outrole_lab_timeout">Timeout (seconds)</string>
+    <string name="outrole_lab_start">Start download</string>
+    <string name="outrole_lab_round">Running round %1$d of %2$d</string>
+    <string name="outrole_lab_trial">Round %1$d · %2$d connections · %3$.2f Mbps</string>
+    <string name="outrole_lab_profile_changed">The selected profile changed during the test.</string>
+    <string name="outrole_lab_bytes">Received %1$d bytes</string>
+    <string name="outrole_lab_summary">%1$d bytes in %2$d ms · %3$.2f Mbps</string>
+    <string name="outrole_lab_first_byte">First byte in %1$d ms</string>
+    <string name="outrole_lab_status">Result %1$s</string>
+    <string name="outrole_lab_trace">Show or hide report</string>
+    <string name="outrole_lab_unavailable">Select the Aether profile with outrole port 25895 and enable its local proxy on a fixed port.</string>
+    <string name="outrole_lab_failed">The diagnostic test could not finish.</string>
+    <string name="outrole_lab_no_trace">No Aether diagnostic lines were captured for this run.</string>
+    <string name="aether_download_test_connections">Parallel download test connections</string>
+    <string name="aether_download_test_connections_hint">Choose 1 to 8 connections for the manual download test.</string>
+    <string name="aether_tcp_receive_buffer_auto">0 or blank for automatic</string>
+    <string name="aether_tcp_receive_buffer_invalid">Enter 0 or a whole number from 16 to 65536 KiB.</string>
     <string name="aether_lab_fragment_size">Fragment size (bytes)</string>
     <string name="aether_lab_fragment_delay">Fragment delay (ms)</string>
     <string name="aether_hint_fragment_size" translatable="false">8-16</string>
@@ -967,4 +995,36 @@
     <string name="home_setup_choose">Choose your configurations</string>
     <string name="aether_sni_scan_failed">The SNI scan could not verify a working connection</string>
     <string name="aether_sni_passing">Working SNIs: %1$s</string>
+    <string name="social_lab_title">Network calibration</string>
+    <string name="social_lab_fastest">Fastest connection</string>
+    <string name="social_lab_services">Instagram and YouTube</string>
+    <string name="social_lab_asn">Network ASN: AS%1$d</string>
+    <string name="social_lab_progress">%1$d routes checked · %2$d passed</string>
+    <string name="social_lab_route">%1$s · %2$s · %3$d ms</string>
+    <string name="social_lab_network_unavailable">Disconnect the VPN and try again on the network you want to calibrate.</string>
+    <string name="social_lab_asn_unavailable">The network ASN could not be detected.</string>
+    <string name="social_lab_network_changed">The network changed. Run calibration again.</string>
+    <string name="social_lab_storage_failed">Calibration or saving the profile failed. Try again.</string>
+    <string name="social_lab_start">Run calibration</string>
+    <string name="social_lab_invalid">Choose an OutRule and enter a valid SNI.</string>
+    <string name="social_lab_saved">Saved the verified routes and created a profile for the fastest one.</string>
+    <string name="social_lab_failed">No route passed the selected test.</string>
+    <string name="social_lab_share_routes">Share connection results with the panel (ASN, route, timing and Pro subscription if used)</string>
+    <string name="outrole_lab_path_options">Connection experiments</string>
+    <string name="outrole_lab_path_options_hint">Reconnect after changing switches. Direct H2 binds the outer socket to your current network when available. It keeps the 25895 outrole and bypasses the outer Xray mask.</string>
+    <string name="outrole_lab_h2_incremental">Send H2 data as window space opens</string>
+    <string name="outrole_lab_retain_packets">Retain packets when the transmit queue fills</string>
+    <string name="outrole_lab_immediate_ack">Acknowledge 25895 TCP packets immediately</string>
+    <string name="outrole_lab_direct_h2">Dial outer H2 on the physical network</string>
+    <string name="outrole_lab_skip_outer_mask">Skip the outer Xray FinalMask</string>
+    <string name="outrole_lab_socks_nodelay">Disable Nagle on the local 25895 SOCKS socket</string>
+    <string name="outrole_lab_options_error">The setting could not be saved.</string>
+    <string name="summary_pref_aether_h2_incremental_send">Sends data as soon as space opens in the HTTP/2 window. Applies on reconnect.</string>
+    <string name="summary_pref_aether_h2_retain_packets">Keeps outgoing packets for retry while the HTTP/2 send queue is full. Applies on reconnect.</string>
+    <string name="aether_radar_switch_route">Switch route without reconnecting</string>
+    <string name="title_pref_relay_close_old">Clean up previous routes</string>
+    <string name="title_pref_auto_heal_trigger">Monitor Instagram and YouTube</string>
+    <string name="title_pref_heal_ladder">Automatically repair the VPN route</string>
+    <string name="aether_lab_opener">HTTP/3 opener</string>
+    <string name="aether_opener_help">Selects the first UDP packet before the HTTP/3 handshake. Auto keeps Aether default behavior.</string>
 </resources>

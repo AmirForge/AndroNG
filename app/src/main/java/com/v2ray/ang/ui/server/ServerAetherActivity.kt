@@ -1,13 +1,22 @@
 package com.v2ray.ang.ui.server
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.viewModels
 import androidx.annotation.ArrayRes
 import androidx.annotation.StringRes
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.Checkbox
+import androidx.compose.runtime.key
+import androidx.compose.ui.semantics.Role
+import com.v2ray.ang.BuildConfig
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -56,12 +65,14 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.v2ray.ang.R
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.core.AetherCore
+import com.v2ray.ang.core.AetherTcpBuffer
 import com.v2ray.ang.core.AetherRouteHistory
 import com.v2ray.ang.core.AetherScanner
 import com.v2ray.ang.core.AetherExit
 import com.v2ray.ang.core.AetherScanResult
 import com.v2ray.ang.core.AetherSpeedSettings
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.enums.AetherIpVersion
 import com.v2ray.ang.enums.AetherProtocol
 import com.v2ray.ang.enums.AetherScanNetwork
@@ -80,10 +91,11 @@ import com.v2ray.ang.ui.compose.SettingsEditItem
 import com.v2ray.ang.ui.compose.verticalScrollbar
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class ServerAetherActivity : BaseServerActivity() {
 
@@ -110,19 +122,43 @@ class ServerAetherActivity : BaseServerActivity() {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 viewModel.refreshSession()
                 if (editGuid.isNotEmpty()) {
-                    val opened = withContext(Dispatchers.IO) { MmkvManager.decodeServerConfig(editGuid) }
-                    if (opened != null) launch { viewModel.syncManagedMasqueSni(opened) }
-                    while (isActive) {
-                        val profile = withContext(Dispatchers.IO) { MmkvManager.decodeServerConfig(editGuid) }
-                        viewModel.refreshManagedMasqueSni(profile)
-                        savedEndpoint.value = withContext(Dispatchers.IO) {
-                            profile?.let {
-                                AetherRouteHistory.candidateOf(AetherCore.of(it).arguments)
+                    val refresh = Channel<Unit>(Channel.CONFLATED)
+                    var routeRevision = 0L
+                    val receiver = object : BroadcastReceiver() {
+                        override fun onReceive(context: Context?, intent: Intent?) {
+                            if (intent == null || intent.getIntExtra("key", 0) != AppConfig.MSG_AETHER_ROUTE_SWITCHED ||
+                                intent.getStringExtra(MessageHelper.EXTRA_REQUEST_ID) != editGuid
+                            ) return
+                            intent.getStringExtra("content")?.let {
+                                routeRevision++
+                                activeEndpoint.value = it
                             }
+                            refresh.trySend(Unit)
                         }
-                        activeEndpoint.value = MessageHelper.queryAetherActiveEndpoint(applicationContext, editGuid)
-                        activeSni.value = MessageHelper.queryAetherActiveEndpoint(applicationContext, editGuid, sni = true)
-                        delay(3_000L)
+                    }
+                    ContextCompat.registerReceiver(
+                        applicationContext, receiver, IntentFilter(AppConfig.BROADCAST_ACTION_ACTIVITY),
+                        Utils.receiverFlags(),
+                    )
+                    try {
+                        val opened = withContext(Dispatchers.IO) { MmkvManager.decodeServerConfig(editGuid) }
+                        if (opened != null) launch { viewModel.syncManagedMasqueSni(opened) }
+                        while (isActive) {
+                            val revision = routeRevision
+                            val endpoint = MessageHelper.queryAetherActiveEndpoint(applicationContext, editGuid)
+                            if (revision == routeRevision) activeEndpoint.value = endpoint
+                            val profile = withContext(Dispatchers.IO) { MmkvManager.decodeServerConfig(editGuid) }
+                            viewModel.refreshManagedMasqueSni(profile)
+                            viewModel.refreshManagedExit(editGuid, profile)
+                            savedEndpoint.value = withContext(Dispatchers.IO) {
+                                profile?.let { AetherRouteHistory.candidateOf(AetherCore.of(it).arguments) }
+                            }
+                            activeSni.value = MessageHelper.queryAetherActiveEndpoint(applicationContext, editGuid, sni = true)
+                            withTimeoutOrNull(3_000L) { refresh.receive() }
+                        }
+                    } finally {
+                        applicationContext.unregisterReceiver(receiver)
+                        refresh.close()
                     }
                 }
             }
@@ -146,6 +182,7 @@ class ServerAetherActivity : BaseServerActivity() {
         val listenPort by viewModel.listenPort.collectAsStateWithLifecycle()
         val keysCheck by viewModel.keysCheck.collectAsStateWithLifecycle()
         val exitNodes by viewModel.exitNodes.collectAsStateWithLifecycle()
+        val managedExit by viewModel.managedExitState.collectAsStateWithLifecycle()
         val managedMasqueSni by viewModel.managedMasqueSni.collectAsStateWithLifecycle()
         val masqueSniScanning by viewModel.masqueSniScanning.collectAsStateWithLifecycle()
         val masqueSniResult by viewModel.masqueSniResult.collectAsStateWithLifecycle()
@@ -294,15 +331,34 @@ class ServerAetherActivity : BaseServerActivity() {
                     values = R.array.aether_transport_values,
                     onValueChange = { uiState.aetherTransport = it }
                 )
+                // The upstream Aether v2.5.0 release has no 32-bit x86 binary; keep the option hidden
+                // there until that ABI can run a core which understands --opener.
+                if (AetherTransport.fromString(uiState.aetherTransport) == AetherTransport.HTTP3 &&
+                    Build.SUPPORTED_ABIS.firstOrNull() != "x86"
+                ) {
+                    AetherDropdownField(
+                        label = R.string.aether_lab_opener,
+                        value = uiState.aetherOpener,
+                        entries = R.array.aether_opener_entries,
+                        values = R.array.aether_opener_values,
+                        onValueChange = { uiState.aetherOpener = it }
+                    )
+                    Text(
+                        text = stringResource(R.string.aether_opener_help),
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 // The server name the MASQUE handshakes put in their ClientHello, on either carrier and both hops;
                 // the HTTP host of the CONNECT request stays the core's.
                 FormTextField(
                     stringResource(R.string.aether_panel_sni),
-                    managedMasqueSni?.automaticWinner ?: managedMasqueSni?.panel
+                    managedMasqueSni?.panel ?: managedMasqueSni?.automaticWinner
                         ?: stringResource(R.string.aether_panel_sni_default, com.v2ray.ang.AppConfig.AETHER_MASQUE_SNI),
                     {},
                     enabled = false,
-                    supportingText = activeSni.collectAsStateWithLifecycle().value?.let {
+                    supportingText = activeSni.collectAsStateWithLifecycle().value?.takeUnless { ',' in it }?.let {
                         stringResource(R.string.aether_sni_live, it)
                     } ?: managedMasqueSni?.automaticWinner?.let { stringResource(R.string.aether_sni_active, it) },
                 )
@@ -364,6 +420,27 @@ class ServerAetherActivity : BaseServerActivity() {
                 }
             }
             if (usesHttp2) {
+                FormTextField(
+                    stringResource(R.string.aether_tcp_receive_buffer_kib),
+                    uiState.aetherTcpReceiveBufferKiB,
+                    { uiState.aetherTcpReceiveBufferKiB = it },
+                    placeholder = stringResource(R.string.aether_tcp_receive_buffer_auto),
+                    keyboardType = KeyboardType.Number,
+                )
+                FormTextField(
+                    stringResource(R.string.aether_tcp_send_buffer_kib),
+                    uiState.aetherTcpSendBufferKiB,
+                    { uiState.aetherTcpSendBufferKiB = it },
+                    placeholder = stringResource(R.string.aether_tcp_receive_buffer_auto),
+                    keyboardType = KeyboardType.Number,
+                )
+                FormTextField(
+                    stringResource(R.string.aether_download_test_connections),
+                    uiState.aetherDownloadConnections,
+                    { uiState.aetherDownloadConnections = it },
+                    keyboardType = KeyboardType.Number,
+                    supportingText = stringResource(R.string.aether_download_test_connections_hint),
+                )
                 SettingsSwitchItem(
                     title = stringResource(R.string.aether_lab_fragment),
                     checked = uiState.aetherFragment,
@@ -440,12 +517,54 @@ class ServerAetherActivity : BaseServerActivity() {
             }
             // The exit-node, where what the core sends leaves Xray: freedom, with the finalMask and the dialMode below set on
             // it as an ordinary profile sets them on its outbound, or a profile's own outbound, which leaves those out of use.
-            ExitNodeField(
-                value = uiState.aetherExitNode,
-                nodes = exitNodes,
-                onValueChange = { uiState.aetherExitNode = it }
-            )
-            val freedom = uiState.aetherExitNode.isBlank()
+            val importedExitNode = initialConfig.aetherEmbeddedExitNode
+            val managedNodes = managedExit.nodes
+            val activeManagedNode = managedExit.active
+            if (managedNodes != null || (BuildConfig.DEBUG && managedExit.selected != null)) {
+                Text(stringResource(R.string.debug_exit_nodes, managedNodes.orEmpty().size), style = MaterialTheme.typography.titleSmall)
+                if (BuildConfig.DEBUG && editGuid.isNotEmpty()) {
+                    ManagedExitChoice(
+                        stringResource(R.string.debug_exit_auto), managedExit.selected == null, false,
+                    ) { viewModel.chooseManagedExit(editGuid, null) }
+                }
+                managedNodes.orEmpty().forEach { node ->
+                    key(node.id) {
+                        val label = node.name.ifBlank { node.profile.remarks } +
+                            if (node.tunnel) " - " + stringResource(R.string.debug_exit_tunnel) else ""
+                        if (BuildConfig.DEBUG && editGuid.isNotEmpty()) {
+                            ManagedExitChoice(label, managedExit.selected == node.id, activeManagedNode == node.id) {
+                                viewModel.chooseManagedExit(editGuid, if (managedExit.selected == node.id) null else node.id)
+                            }
+                        } else {
+                            Text(label + if (activeManagedNode == node.id) " - " + stringResource(R.string.debug_exit_active) else "",
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                if (BuildConfig.DEBUG && managedExit.selected != null) {
+                    if (managedNodes.orEmpty().none { it.id == managedExit.selected }) {
+                        Text(stringResource(R.string.debug_exit_unavailable), color = MaterialTheme.colorScheme.error)
+                    }
+                    Text(stringResource(R.string.debug_exit_reconnect), style = MaterialTheme.typography.bodySmall)
+                }
+                if (managedExit.selected == null) {
+                    Text("Least ping - Tunnel - Direct Aether" +
+                        (if (activeManagedNode == "direct") " - " + stringResource(R.string.debug_exit_active) else ""), style = MaterialTheme.typography.bodySmall)
+                }
+            } else if (importedExitNode != null) {
+                Text(
+                    text = stringResource(R.string.aether_lab_exit_node) + " · " + importedExitNode.remarks,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                ExitNodeField(
+                    value = uiState.aetherExitNode,
+                    nodes = exitNodes,
+                    onValueChange = { uiState.aetherExitNode = it }
+                )
+            }
+            val freedom = importedExitNode == null && uiState.aetherExitNode.isBlank()
             FinalMaskField(
                 stringResource(R.string.aether_lab_exit_final_mask),
                 uiState.finalMask,
@@ -728,6 +847,18 @@ class ServerAetherActivity : BaseServerActivity() {
             toast(R.string.server_lab_remarks)
             return false
         }
+        val usesHttp2 = AetherProtocol.fromString(state.aetherProtocol).overMasque &&
+            AetherTransport.fromString(state.aetherTransport) == AetherTransport.HTTP2
+        if (usesHttp2 && (!AetherTcpBuffer.isValidInput(state.aetherTcpReceiveBufferKiB) ||
+                !AetherTcpBuffer.isValidInput(state.aetherTcpSendBufferKiB))
+        ) {
+            toast(R.string.aether_tcp_receive_buffer_invalid)
+            return false
+        }
+        if (usesHttp2 && state.aetherDownloadConnections.trim().toIntOrNull()?.let { it in 1..8 } != true) {
+            toast(R.string.aether_download_test_connections_hint)
+            return false
+        }
         return true
     }
 
@@ -923,4 +1054,18 @@ private fun logColor(entry: AetherLogEntry): Color = when {
     entry.priority == Log.WARN -> MaterialTheme.colorScheme.tertiary
     entry.text is AetherLogText.Resource -> MaterialTheme.colorScheme.onSurface
     else -> MaterialTheme.colorScheme.onSurfaceVariant
+}
+
+
+@Composable
+private fun ManagedExitChoice(label: String, selected: Boolean, active: Boolean, onSelect: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectable(selected = selected, role = Role.Checkbox, onClick = onSelect)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = selected, onCheckedChange = null)
+        Text(label, Modifier.weight(1f).padding(horizontal = 10.dp), style = MaterialTheme.typography.bodyMedium)
+        if (active) Text(stringResource(R.string.debug_exit_active), color = MaterialTheme.colorScheme.primary)
+    }
 }

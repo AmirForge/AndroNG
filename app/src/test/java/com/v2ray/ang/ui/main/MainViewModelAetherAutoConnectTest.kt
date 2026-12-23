@@ -123,23 +123,15 @@ class MainViewModelAetherAutoConnectTest {
     }
 
     @Test
-    fun `first run requires a tested route before offering Pro or Free`(): Unit = runBlocking {
+    fun `first run offers Pro or Free without scanning`(): Unit = runBlocking {
         viewModel.viewModelScope.cancel()
-        val savedRoutes = listOf("h2@192.0.2.1:443")
         whenever(source.usesHomeSetup()).thenReturn(true)
-        whenever(quick.prepareHomeSetup()).thenReturn(null, savedRoutes)
 
         viewModel = MainViewModel(mock<Application>(), source, quick)
-        val failed = withTimeout(5_000) { viewModel.uiState.first { it.homeSetup == HomeSetup.RETRY } }
-        assertFalse(failed.canStartConnection)
-        assertFalse(failed.showHomeCoach)
-
-        // The retry button can be tapped as soon as the error is displayed.
-        viewModel.onAction(MainAction.RetryHomeSetup)
         val choice = withTimeout(5_000) { viewModel.uiState.first { it.homeSetup == HomeSetup.CHOOSE_CONFIG } }
         assertFalse(choice.canStartConnection)
         assertFalse(choice.showHomeCoach)
-        verify(source).saveHomeSetupRoutes(savedRoutes)
+        verify(quick, never()).prepareHomeSetup()
     }
 
     @Test
@@ -154,7 +146,7 @@ class MainViewModelAetherAutoConnectTest {
 
         viewModel = MainViewModel(mock<Application>(), source, quick)
         val guide = withTimeout(5_000) {
-            viewModel.uiState.first { it.homeSetup == HomeSetup.GUIDE || it.homeSetup == HomeSetup.RETRY }
+            viewModel.uiState.first { it.homeSetup == HomeSetup.GUIDE }
         }
         assertEquals(HomeSetup.GUIDE, guide.homeSetup)
         assertEquals(group, guide.selectedGroupId)

@@ -74,7 +74,7 @@ class LogcatActivity : BaseComponentActivity() {
 
     private fun shareLogcat() {
         lifecycleScope.launch(Dispatchers.IO) {
-            val logText = viewModel.filteredLogs.value.joinToString("\n")
+            val logText = viewModel.logsForSharing()
 
             val result = try {
                 val shareDir = File(cacheDir, "shared_logs").apply {

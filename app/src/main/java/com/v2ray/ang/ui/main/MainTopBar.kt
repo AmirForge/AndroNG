@@ -47,6 +47,7 @@ fun MainTopBar(
     isLoading: Boolean,
     isPro: Boolean = false,
     isTesting: Boolean = false,
+    pingEnabled: Boolean = true,
     refreshingEndpoints: Boolean = false,
     showSearch: Boolean,
     searchQuery: String,
@@ -99,7 +100,8 @@ fun MainTopBar(
                         Icon(painterResource(R.drawable.ic_search_24dp), contentDescription = stringResource(R.string.acc_search))
                     }
                 }
-                IconButton(onClick = { onAction(if (isTesting) MainAction.CancelTesting else MainAction.TestRealDelaysWithStars) }, enabled = !isLoading) {
+                IconButton(onClick = { onAction(if (isTesting) MainAction.CancelTesting else MainAction.TestRealDelaysWithStars) },
+                    enabled = !isLoading && (pingEnabled || isTesting)) {
                     if (isTesting) Icon(painterResource(R.drawable.ic_stop_24dp),
                         contentDescription = stringResource(R.string.stop_preparation))
                     else AsyncImage(

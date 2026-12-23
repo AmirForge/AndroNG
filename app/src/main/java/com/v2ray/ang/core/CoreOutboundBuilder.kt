@@ -23,6 +23,7 @@ object CoreOutboundBuilder {
 
     /** Dispatches a profile to protocol-specific outbound builder. */
     fun convert(profileItem: ProfileItem): OutboundBean? {
+        if (DecoyCompatibility.blocksProfile(profileItem)) return null
         val outbound = when (profileItem.configType) {
             EConfigType.VMESS -> toOutboundVmess(profileItem)
             EConfigType.SHADOWSOCKS -> toOutboundShadowsocks(profileItem)
@@ -970,6 +971,12 @@ object CoreOutboundBuilder {
      * [AetherCoreManager.withProcess].
      */
     fun toOutboundAetherExit(exit: AetherExit, nodeOutbound: (String) -> ExitNodeOutbound = ::toOutboundOfNode): OutboundBean? {
+        exit.embeddedNode?.let { profile ->
+            return (nodeOf(profile.copy(), ::convert) as? ExitNodeOutbound.Built)?.outbound?.apply {
+                tag = AppConfig.TAG_EXIT_NODE
+                targetStrategy = null
+            }
+        }
         exit.node?.let { name ->
             return (nodeOutbound(name) as? ExitNodeOutbound.Built)?.outbound?.apply {
                 tag = AppConfig.TAG_EXIT_NODE

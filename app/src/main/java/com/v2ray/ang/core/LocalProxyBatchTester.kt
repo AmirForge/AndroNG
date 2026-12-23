@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class LocalProxyBatchTester(private val context: Context) {
     companion object { internal const val TEST_TIMEOUT_MS = 15_000L }
 
-    suspend fun run(guids: List<String>, onEvent: (RealPingEvent) -> Unit) =
+    suspend fun run(guids: List<String>, firstSuccess: Boolean = false, configurations: Map<String, com.v2ray.ang.dto.ConfigResult> = emptyMap(), timeoutMs: Long = TEST_TIMEOUT_MS, onEvent: (RealPingEvent) -> Unit) =
         AetherCoreManager.withLocalTestBatch {
             withContext(Dispatchers.IO) {
                 val plan = LocalProxyTestPlan()
@@ -31,7 +31,7 @@ internal class LocalProxyBatchTester(private val context: Context) {
                         currentCoroutineContext().ensureActive()
                         try {
                             val port = ports.allocateProxy()
-                            val result = CoreConfigManager.getV2rayConfig4Speedtest(context, guid)
+                            val result = configurations[guid] ?: CoreConfigManager.getV2rayConfig4Speedtest(context, guid)
                             require(result.status)
                             plan.add(guid, result.content, result.aetherCore, port, ports::allocateAuxiliary)
                         } catch (cancelled: CancellationException) {
@@ -74,9 +74,9 @@ internal class LocalProxyBatchTester(private val context: Context) {
                     }
                     val remaining = AtomicInteger(guids.distinct().size)
                     val delivered = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-                    val deadline = testDeadline()
+                    val deadline = testDeadline(timeoutMs)
                     suspend fun publish(guid: String, result: Long) {
-                        if (result < 0) waitForDeadline(deadline)
+                        if (result < 0 && !firstSuccess) waitForDeadline(deadline)
                         currentCoroutineContext().ensureActive()
                         if (!delivered.add(guid)) return
                         val port = plan.entries.firstOrNull { it.guid == guid }?.proxyPort
@@ -85,16 +85,20 @@ internal class LocalProxyBatchTester(private val context: Context) {
                         onEvent(RealPingEvent.Progress(remaining.decrementAndGet().toString()))
                     }
                     coroutineScope {
+                        val winner = kotlinx.coroutines.CompletableDeferred<Unit>()
+                        val jobs = mutableListOf<kotlinx.coroutines.Job>()
                         rejected.forEach { guid ->
-                            launch {
+                            jobs += launch {
                                 publish(guid, -1L)
                             }
                         }
                         runnable.forEach { entry ->
-                            launch {
+                            jobs += launch {
                                 try {
                                     if (entry.aether == null) {
-                                        publish(entry.guid, probe(entry.proxyPort, deadline))
+                                        val result = probe(entry.proxyPort, deadline)
+                                        publish(entry.guid, result)
+                                        if (firstSuccess && result > 0) winner.complete(Unit)
                                     } else {
                                         val core = entry.aether
                                         val result = AetherCoreManager.withLocalTestProcess(context, core, requireNotNull(entry.exitPort), entry.proxyPort) { output ->
@@ -113,6 +117,7 @@ internal class LocalProxyBatchTester(private val context: Context) {
                                                 monitor.cancel()
                                             }
                                             publish(entry.guid, value)
+                                            if (firstSuccess && value > 0) winner.complete(Unit)
                                             value
                                         }
                                         if (result == null) {
@@ -127,6 +132,18 @@ internal class LocalProxyBatchTester(private val context: Context) {
                                 }
                             }
                         }
+                        if (firstSuccess) {
+                            val completion = launch {
+                                jobs.forEach { it.join() }
+                                winner.complete(Unit)
+                            }
+                            try {
+                                winner.await()
+                            } finally {
+                                jobs.forEach { it.cancel() }
+                                completion.cancel()
+                            }
+                        }
                     }
                 } finally {
                     withContext(NonCancellable + Dispatchers.IO) { controller.stopLoop() }
@@ -134,7 +151,7 @@ internal class LocalProxyBatchTester(private val context: Context) {
             }
         }
 
-    private fun testDeadline(): Long = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TEST_TIMEOUT_MS)
+    private fun testDeadline(timeoutMs: Long): Long = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
 
     private suspend fun probe(port: Int, deadline: Long): Long = coroutineScope {
         val urls = listOf(

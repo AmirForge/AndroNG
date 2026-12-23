@@ -163,8 +163,24 @@ class FieldPresetsTest {
     fun theDialModeFieldsOfferTheGivenDialModesUnderTheirNames() {
         val names = AppResources.stringArray("dial_mode_preset_names")
         val values = AppResources.stringArray("dial_mode_preset_values").map(::readPlain)
-        assertEquals(listOf("oob"), names)
-        assertEquals(listOf("oob.0"), values)
+        assertEquals(
+            listOf(
+                "OOB · first TCP write",
+                "OOB · first 3 writes",
+                "OOB · IPv4 only",
+                "OOB · IPv6 only",
+                "TTL · first TCP write",
+                "TTL · IPv4 only",
+                "TTL · IPv6 only",
+                "OOB + TTL · first write",
+                "SNI Spoof (Decoy222, TCP)",
+            ),
+            names,
+        )
+        assertEquals(
+            listOf("oob.0", "oob.0,0,0", "oob4.0", "oob6.0", "ttl.1", "ttl4.1", "ttl6.1", "oob.0;ttl.1", "Decoy222.auto.chatgpt.com"),
+            values,
+        )
         val listed = FieldPresets(values, Match.EXACT)
         values.forEachIndexed { index, value -> assertEquals(index, listed.indexOf(value)) }
     }

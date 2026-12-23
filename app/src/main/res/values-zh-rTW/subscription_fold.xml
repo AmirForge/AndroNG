@@ -1,0 +1,7 @@
+<resources>
+    <string name="fold_main">主頁</string>
+    <string name="fold_hamrah">Hamrah</string>
+    <string name="fold_irancell">Irancell</string>
+    <string name="fold_expand">展開</string>
+    <string name="fold_collapse">收合</string>
+</resources>

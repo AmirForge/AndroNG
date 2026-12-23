@@ -18,6 +18,7 @@ import com.v2ray.ang.contracts.ServiceControl
 import com.v2ray.ang.contracts.Tun2SocksControl
 import com.v2ray.ang.core.CoreServiceManager
 import com.v2ray.ang.handler.AppLocaleManager
+import com.v2ray.ang.handler.HevTunnelPolicy
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
@@ -38,6 +39,16 @@ class CoreVpnService : VpnService(), ServiceControl {
     @Volatile private var tun2SocksService: Tun2SocksControl? = null
     private val tun2SocksLock = Any()
     private val isStartingLock = AtomicBoolean(false)
+    private val hevStartupHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var hevStartupPending = false
+    private val finishHevStartup = Runnable { clearHevStartup() }
+
+    private fun clearHevStartup() {
+        hevStartupHandler.removeCallbacks(finishHevStartup)
+        if (!hevStartupPending) return
+        HevTunnelPolicy.finish()
+        hevStartupPending = false
+    }
     @Volatile private var upstreamNetworks: Array<Network>? = null
 
     override fun onCreate() {
@@ -50,7 +61,7 @@ class CoreVpnService : VpnService(), ServiceControl {
 
     override fun onRevoke() {
         LogUtil.w(AppConfig.TAG, "StartCore-VPN: Permission revoked")
-        stopAllService()
+        stopAllService(reason = "android_vpn_revoked")
     }
 
 //    override fun onLowMemory() {
@@ -63,7 +74,7 @@ class CoreVpnService : VpnService(), ServiceControl {
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service destroyed")
 
         if (isRunning) {
-            stopAllService(isForced = false)
+            stopAllService(isForced = false, reason = "android_service_destroyed")
         }
 
         unlockStart()
@@ -83,6 +94,7 @@ class CoreVpnService : VpnService(), ServiceControl {
             return START_NOT_STICKY
         }
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service command received, systemVpnStart=$isSystemVpnStart")
+        HevTunnelPolicy.recoverInterruptedStart()
         if (!setupVpnService()) {
             unlockStart()
             // Stop service if setup fails to avoid infinite restart loops (START_STICKY)
@@ -105,7 +117,7 @@ class CoreVpnService : VpnService(), ServiceControl {
         }
         if (!CoreServiceManager.startCoreLoop(trafficLimiter?.coreInterface ?: vpnInterface)) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to start core loop")
-            stopAllService()
+            stopAllService(reason = "xray_start_failed")
             return
         }
         // tun2socks sets itself up on its own thread while Xray starts and ends without a word when
@@ -115,13 +127,17 @@ class CoreVpnService : VpnService(), ServiceControl {
             return
         }
 
+        if (hevStartupPending) hevStartupHandler.postDelayed(finishHevStartup, 5_000L)
+
         // Start LAN sharing if enabled in settings
         RootLanSharing.startClientSharing(this)
     }
 
     override fun stopService() {
-        stopAllService(true)
+        stopWithReason("stop_requested")
     }
+
+    internal fun stopWithReason(reason: String) = stopAllService(reason = reason)
 
     override fun vpnProtect(socket: Int): Boolean {
         return protect(socket)
@@ -186,7 +202,14 @@ class CoreVpnService : VpnService(), ServiceControl {
             return false
         }
 
+        hevStartupPending = HevTunnelPolicy.begin()
         if (!runTun2socks()) {
+            if (hevStartupPending) {
+                HevTunnelPolicy.recordFailure()
+                clearHevStartup()
+                stopTun2socks()
+                if (!SettingsManager.isUsingHevTun() && configureVpnService(stopOnFailure = false) && runTun2socks()) return true
+            }
             failTun2Socks("could not be started")
             return false
         }
@@ -199,9 +222,10 @@ class CoreVpnService : VpnService(), ServiceControl {
      * connected over a tunnel nothing reads.
      */
     private fun failTun2Socks(what: String) {
+        if (hevStartupPending) HevTunnelPolicy.recordFailure()
         LogUtil.e(AppConfig.TAG, "StartCore-VPN: tun2socks $what, stopping the service, guid=${MmkvManager.getSelectServer()}")
         MessageHelper.sendMsg2UI(this, AppConfig.MSG_STATE_START_FAILURE, "")
-        stopAllService()
+        stopAllService(reason = "tun2socks_failed")
     }
 
     /**
@@ -241,7 +265,7 @@ class CoreVpnService : VpnService(), ServiceControl {
                     mainExecutor.execute {
                         if (trafficLimiter !== limiter || !isRunning) return@execute
                         LogUtil.e(AppConfig.TAG, "VPN packet forwarding failed", error)
-                        stopAllService()
+                        stopAllService(reason = "packet_forwarding_failed")
                     }
                 }
             }
@@ -249,7 +273,7 @@ class CoreVpnService : VpnService(), ServiceControl {
             return true
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: setting up the VPN interface failed, guid=${MmkvManager.getSelectServer()}", e)
-            if (stopOnFailure) stopAllService()
+            if (stopOnFailure) stopAllService(reason = "vpn_interface_setup_failed")
             else closeVpnInterface()
         }
         return false
@@ -411,7 +435,9 @@ class CoreVpnService : VpnService(), ServiceControl {
         }
     }
 
-    private fun stopAllService(isForced: Boolean = true) {
+    private fun stopAllService(isForced: Boolean = true, reason: String) {
+        clearHevStartup()
+        com.v2ray.ang.core.VpnDiagnosticJournal.record("vpn_stop reason=$reason forced=$isForced running=$isRunning")
 //        val configName = defaultDPreference.getPrefString(PREF_CURR_CONFIG_GUID, "")
 //        val emptyInfo = VpnNetworkInfo()
 //        val info = loadVpnNetworkInfo(configName, emptyInfo)!! + (lastNetworkInfo ?: emptyInfo)

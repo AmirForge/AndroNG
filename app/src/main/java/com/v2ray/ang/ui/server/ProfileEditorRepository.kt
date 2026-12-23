@@ -7,6 +7,7 @@ import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.fmt.CustomFmt
 import com.v2ray.ang.fmt.CustomOutboundFmt
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.isManagedTlsRestricted
 import com.v2ray.ang.handler.ProfileStorageException
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.LogUtil
@@ -100,7 +101,7 @@ class ProfileEditorRepository : ProfileEditorSource {
         withStoredProfileNames(takes, check)
 
     override suspend fun loadProfile(guid: String): ProfileItem? =
-        withContext(Dispatchers.IO) { MmkvManager.decodeServerConfig(guid) }
+        withContext(Dispatchers.IO) { MmkvManager.decodeServerConfig(guid)?.takeUnless { it.isManagedTlsRestricted() } }
 
     override suspend fun loadRaw(guid: String): String? =
         withContext(Dispatchers.IO) { MmkvManager.decodeServerRaw(guid) }
@@ -114,6 +115,7 @@ class ProfileEditorRepository : ProfileEditorSource {
     override suspend fun saveProfile(guid: String, type: EConfigType, raw: String?, edit: (ProfileItem) -> Unit): String? =
         withContext(Dispatchers.IO) {
             val config = MmkvManager.decodeServerConfig(guid) ?: ProfileItem.create(type)
+            if (config.isManagedTlsRestricted()) return@withContext null
             edit(config)
             storedAs(guid) {
                 if (raw == null) MmkvManager.encodeServerConfig(guid, config) else MmkvManager.encodeServerConfigWithRaw(guid, config, raw)
@@ -121,7 +123,10 @@ class ProfileEditorRepository : ProfileEditorSource {
         }
 
     override suspend fun storeProfile(guid: String, profile: ProfileItem): String? =
-        withContext(Dispatchers.IO) { storedAs(guid) { MmkvManager.encodeServerConfig(guid, profile) } }
+        withContext(Dispatchers.IO) {
+            if (MmkvManager.decodeServerConfig(guid)?.isManagedTlsRestricted() == true) return@withContext null
+            storedAs(guid) { MmkvManager.encodeServerConfig(guid, profile) }
+        }
 
     override suspend fun storeProfileKeepingEndpoint(guid: String, profile: ProfileItem): String? =
         withContext(Dispatchers.IO) { storedAs(guid) { MmkvManager.encodeServerConfig(guid, profile, keepLatestAetherEndpoint = true) } }

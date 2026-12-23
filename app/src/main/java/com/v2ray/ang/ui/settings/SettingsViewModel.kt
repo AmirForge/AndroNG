@@ -24,6 +24,31 @@ import kotlinx.coroutines.withContext
 
 class SettingsViewModel(application: Application) : BaseViewModel(application) {
 
+    private val _automaticUpload = MutableStateFlow<Boolean?>(null)
+    val automaticUpload = _automaticUpload.asStateFlow()
+    private val automaticUploadChanges = Mutex()
+
+    internal suspend fun refreshAutomaticUpload() {
+        automaticUploadChanges.withLock {
+            _automaticUpload.value = withContext(Dispatchers.IO) {
+                com.v2ray.ang.core.UploadPolicy.current?.automaticUploadsEnabled()
+            }
+        }
+    }
+
+    internal fun setAutomaticUpload(enabled: Boolean) {
+        viewModelScope.launch {
+            automaticUploadChanges.withLock {
+                val policy = com.v2ray.ang.core.UploadPolicy.current ?: return@withLock
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { policy.setAutomaticUploads(getApplication<Application>(), enabled) }.getOrDefault(false)
+                }
+                _automaticUpload.value = withContext(Dispatchers.IO) { policy.automaticUploadsEnabled() }
+                if (!result) toastError(R.string.toast_failure)
+            }
+        }
+    }
+
     private val _systemVpnSettingsAvailable = MutableStateFlow(false)
     val systemVpnSettingsAvailable = _systemVpnSettingsAvailable.asStateFlow()
 

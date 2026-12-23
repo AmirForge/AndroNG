@@ -1,0 +1,8 @@
+<resources>
+    <string name="converter_manual_select">انتخاب دستی پروتکل</string>
+    <string name="converter_manual_title">انتخاب پروتکل</string>
+    <string name="converter_manual_description">زه همه جور پروتکل انتخاب بکن. بعد زه انتخاب کانفیگ یا اشتراک، پروتکل آماده و ره my star اضافه وِنه.</string>
+    <string name="converter_loading_sources">منابع دارن بارگیری وِنه…</string>
+    <string name="converter_preparing">پروتکل انتخابی دارن آماده وِنه…</string>
+    <string name="converter_prepare_failed">آماده‌کردن ای پروتکل نشد. اتصال ره چک بکن و دوباره تلاش بکن.</string>
+</resources>

@@ -10,6 +10,16 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+internal enum class AetherStartupFailure(val code: String) {
+    H2_CONNECT_IP_400("h2_connect_ip_400"),
+    H2_TLS_HANDSHAKE("h2_tls_handshake"),
+    GATEWAY_RESCAN("gateway_rescan"),
+    CORE_EXITED("core_exited"),
+    SOCKS_NOT_READY("socks_not_ready"),
+    TRAFFIC_PROBE_FAILED("traffic_probe_failed"),
+}
 
 /** Owns the competing native processes and the stable loopback listener for one session. */
 internal class AetherEndpointRace(
@@ -23,10 +33,11 @@ internal class AetherEndpointRace(
     private val validate: (List<String>, Int) -> Boolean = { _, _ -> true },
     private val preferFirst: Boolean = false,
     private val waitForPrimary: Boolean = false,
+    private val primaryGraceMs: Long? = null,
     private val timeoutMs: Long? = null,
     private val rejectOutput: (String) -> Boolean = { false },
     private val onCandidateOutput: (Int, String) -> Unit = { _, _ -> },
-    private val onCandidateRejected: (Int) -> Unit = {},
+    private val onCandidateRejected: (Int, AetherStartupFailure) -> Unit = { _, _ -> },
 ) : Closeable {
     private data class Candidate(val index: Int, val port: Int, val process: Process)
 
@@ -68,7 +79,8 @@ internal class AetherEndpointRace(
         try {
             if (index != 0) {
                 firstStarted.await()
-                primaryResolved.await()
+                if (primaryGraceMs == null) primaryResolved.await()
+                else primaryResolved.await(primaryGraceMs, java.util.concurrent.TimeUnit.MILLISECONDS)
             }
             candidate = synchronized(lock) {
                 if (closed || winner != null) return
@@ -80,12 +92,21 @@ internal class AetherEndpointRace(
             }
             if (index == 0) firstStarted.countDown()
             val running = candidate
+            val nativeFailure = AtomicReference<AetherStartupFailure>()
             executor.execute {
                 try {
                     running.process.inputStream.bufferedReader().useLines { lines ->
                         lines.forEach { line ->
                             onOutput(line)
                             onCandidateOutput(index, line)
+                            when {
+                                line.contains("tunnel failed before validation") && line.contains("h2 connect-ip status 400") ->
+                                    nativeFailure.set(AetherStartupFailure.H2_CONNECT_IP_400)
+                                line.contains("last known-good gateway") && line.contains("rescanning") ->
+                                    nativeFailure.compareAndSet(null, AetherStartupFailure.GATEWAY_RESCAN)
+                                line.contains("tunnel failed before validation") && line.contains("h2 tls handshake") ->
+                                    nativeFailure.compareAndSet(null, AetherStartupFailure.H2_TLS_HANDSHAKE)
+                            }
                             if (rejectOutput(line)) synchronized(lock) {
                                 if (winner == null) running.process.destroyForcibly()
                             }
@@ -95,8 +116,16 @@ internal class AetherEndpointRace(
                     // Stopping a competitor closes its output pipe.
                 }
             }
-            if (awaitSocks(running) && validate(arguments, running.port)) choose(running)
-            else if (!closed && winner == null) onCandidateRejected(index)
+            val socksReady = awaitSocks(running)
+            if (socksReady && validate(arguments, running.port)) choose(running)
+            else if (!closed && winner == null) {
+                val reason = nativeFailure.get() ?: when {
+                    !running.process.isAlive -> AetherStartupFailure.CORE_EXITED
+                    !socksReady -> AetherStartupFailure.SOCKS_NOT_READY
+                    else -> AetherStartupFailure.TRAFFIC_PROBE_FAILED
+                }
+                onCandidateRejected(index, reason)
+            }
             if (winner === running && !closed) {
                 running.process.waitFor()
                 fail()

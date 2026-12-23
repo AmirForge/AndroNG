@@ -43,6 +43,18 @@ enum class AetherTransport(val type: String) {
     }
 }
 
+/** The packet sent to open an HTTP/3 flow before its MASQUE handshake. */
+enum class AetherOpener(val type: String) {
+    AUTO("auto"),
+    STUN("stun"),
+    QUIC_V2("quic-v2"),
+    OFF("off");
+
+    companion object {
+        fun fromString(type: String?) = entries.find { it.type == type } ?: AUTO
+    }
+}
+
 /** The carriers a scan may test; independent of the scanner's thoroughness. */
 enum class AetherScanNetwork(val type: String) {
     TCP("tcp"),

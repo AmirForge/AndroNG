@@ -39,10 +39,6 @@ internal object AetherNetworkIdentityProvider {
             .build()
     }
 
-    private val workerRequest by lazy {
-        // The panel CDN forwards through a reverse proxy and exposes the proxy IP to Cloudflare.
-        lookupRequest("https://v2meda-control.andro-meda.workers.dev/api/network-identity")
-    }
     private val fallbackRequest by lazy { lookupRequest(AppConfig.IP_API_URL) }
 
     private fun lookupRequest(url: String) = Request.Builder().url(url)
@@ -96,7 +92,7 @@ internal object AetherNetworkIdentityProvider {
 
     suspend fun identify(network: Network): AetherNetworkIdentity? {
         val directClient = HttpUtil.onDirectNetwork(client, network)
-        return lookup(directClient, workerRequest) ?: lookup(directClient, fallbackRequest)
+        return lookup(directClient, fallbackRequest)
     }
 
     private suspend fun lookup(client: OkHttpClient, request: Request): AetherNetworkIdentity? = try {

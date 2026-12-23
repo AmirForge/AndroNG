@@ -6,6 +6,8 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.entities.SubscriptionCache
 import com.v2ray.ang.dto.entities.SubscriptionItem
+import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.handler.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -64,7 +66,10 @@ class MainViewModelProSubscriptionTest {
         }
         whenever(quick.refreshActivatedPro(any(), any())).thenReturn(QuickAetherProfile.RefreshResult(emptyList()))
         whenever(source.getSubscriptionItem(eq(AppConfig.PRO_SUBSCRIPTION_ID))).thenAnswer { if (group) SubscriptionItem() else null }
-        whenever(source.ensureProSubscription(AppConfig.PRO_SUBSCRIPTION_ID)).thenAnswer { group = true; AppConfig.PRO_SUBSCRIPTION_ID }
+        whenever(source.ensureProSubscription(eq(AppConfig.PRO_SUBSCRIPTION_ID), any())).thenAnswer {
+            group = true
+            AppConfig.PRO_SUBSCRIPTION_ID
+        }
         whenever(source.importFreeProfiles(any(), eq(AppConfig.PRO_SUBSCRIPTION_ID))).thenAnswer { imported++; 1 }
         whenever(source.rollbackProImport(eq(AppConfig.PRO_SUBSCRIPTION_ID), any(), any())).thenAnswer { group = false; true }
         whenever(source.commitProImport(eq(AppConfig.PRO_SUBSCRIPTION_ID), any())).thenReturn(true)
@@ -160,6 +165,24 @@ class MainViewModelProSubscriptionTest {
         vm.loadProConfigs = { code, token -> assertNull(code); assertEquals("saved.token", token); ProPayload(content, "saved.token", 0) }
         vm.onAction(MainAction.UpdateGroupSubscription(AppConfig.PRO_SUBSCRIPTION_ID)); idle()
         assertEquals(0, state.attempts); assertTrue(vm.uiState.value.isPro)
+    }
+
+    @Test fun `managed refresh stages Aether profiles without rescanning the subscription`() = runBlocking {
+        val id = AppConfig.PRO_SUBSCRIPTION_ID
+        val link = "aether://?setup=1&protocol=masque#Sample"
+        val previous = ProfileItem.create(EConfigType.AETHER)
+        group = true
+        state.credential = "saved.token"
+        whenever(source.getServerGuidList(id)).thenReturn(listOf("existing"))
+        whenever(source.decodeServerConfig("existing")).thenReturn(previous)
+        whenever(quick.stageSubscriptionLinks(listOf(link), id, listOf(previous))).thenReturn(true)
+        vm.loadProConfigs = { _, _ -> ProPayload(link, "saved.token", 0) }
+
+        vm.onAction(MainAction.UpdateGroupSubscription(id)); idle()
+        verify(source).commitProImport(id, setOf("existing"))
+        verify(quick).stageSubscriptionLinks(listOf(link), id, listOf(previous))
+        verify(quick, never()).importLinks(any(), anyOrNull(), any())
+        Unit
     }
     @Test fun `external import has no side effects until confirmed and another intent cannot replace it`() = runBlocking {
         assertNull(vm.uiState.value.pendingExternalImport)

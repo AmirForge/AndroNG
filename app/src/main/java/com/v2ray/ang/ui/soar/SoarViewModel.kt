@@ -239,3 +239,4 @@ class SoarViewModel(application: Application) : AndroidViewModel(application) {
         }
         else -> store
     }
+

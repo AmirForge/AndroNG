@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -30,6 +31,8 @@ import kotlin.math.roundToInt
 
 data class ConverterState(
     val running: Boolean = false,
+    val preparing: Boolean = false,
+    val choicesLoading: Boolean = false,
     val current: Int = 0,
     val results: Map<Int, ConverterResult?> = emptyMap(),
     val choices: List<DiagnosticOutRuleChoice> = emptyList(),
@@ -43,7 +46,8 @@ internal fun ConfigConverterScreen(state: ConverterState, ui: MainUiState, onAct
     BackHandler { onAction(MainAction.CloseConverter) }
     val colors = MaterialTheme.colorScheme
     val variants = aetherReferenceProfiles
-    var selected by remember { mutableStateOf<Int?>(null) }
+    var selectedVariant by rememberSaveable { mutableStateOf<String?>(null) }
+    var manualSelectionOpen by rememberSaveable { mutableStateOf(false) }
     var subscriptions by remember { mutableStateOf(false) }
     val finished = !state.running && state.results.size == variants.size
 
@@ -76,8 +80,31 @@ internal fun ConfigConverterScreen(state: ConverterState, ui: MainUiState, onAct
             item {
                 Button(
                     modifier = Modifier.widthIn(max = 600.dp).padding(horizontal = 24.dp).fillMaxWidth().heightIn(min = 52.dp),
-                    enabled = !state.running, onClick = { onAction(MainAction.StartConverter) },
+                    enabled = !state.running && !state.preparing && !state.choicesLoading,
+                    onClick = { onAction(MainAction.StartConverter) },
                 ) { Text(stringResource(if (state.running) R.string.converter_testing else R.string.converter_start)) }
+            }
+            item {
+                OutlinedButton(
+                    modifier = Modifier.widthIn(max = 600.dp).padding(horizontal = 24.dp).fillMaxWidth().heightIn(min = 52.dp),
+                    enabled = !state.running && !state.preparing,
+                    onClick = {
+                        selectedVariant = null
+                        manualSelectionOpen = true
+                    },
+                ) { Text(stringResource(R.string.converter_manual_select)) }
+            }
+            if (state.preparing) {
+                item {
+                    Row(
+                        Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text(stringResource(R.string.converter_preparing), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
             }
             item {
                 AnimatedVisibility(visible = finished, enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandVertically()) {
@@ -92,7 +119,10 @@ internal fun ConfigConverterScreen(state: ConverterState, ui: MainUiState, onAct
                         val fastest = successful.firstOrNull()?.second ?: 1L
                         successful.forEach { (index, delayMillis) ->
                             val score = (100.0 * fastest / delayMillis).roundToInt().coerceIn(1, 100)
-                            Surface(onClick = { selected = index }, shape = MaterialTheme.shapes.large,
+                            Surface(onClick = {
+                                selectedVariant = converterVariantKey(variants[index])
+                                manualSelectionOpen = false
+                            }, shape = MaterialTheme.shapes.large,
                                 color = colors.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -108,44 +138,89 @@ internal fun ConfigConverterScreen(state: ConverterState, ui: MainUiState, onAct
             }
         }
     }
-    selected?.let { variant ->
+    if (manualSelectionOpen || selectedVariant != null) {
         ModalBottomSheet(
-            onDismissRequest = { selected = null },
+            onDismissRequest = {
+                selectedVariant = null
+                manualSelectionOpen = false
+            },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = colors.surfaceContainer,
         ) {
+            val selectedProfile = variants.firstOrNull { converterVariantKey(it) == selectedVariant }
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.converter_choose_source), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    Text(converterProtocolName(variants[variant]), color = colors.primary, style = MaterialTheme.typography.labelLarge)
-                }
-                Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surfaceContainerLowest) {
-                    Row(Modifier.fillMaxWidth().padding(4.dp)) {
-                        listOf(false to R.string.converter_profile, true to R.string.converter_subscription).forEach { (value, label) ->
-                            val tone by animateColorAsState(
-                                if (subscriptions == value) colors.secondaryContainer else colors.surfaceContainerLowest,
-                                label = "Source selector",
-                            )
-                            Surface(onClick = { subscriptions = value }, modifier = Modifier.weight(1f),
-                                shape = MaterialTheme.shapes.extraLarge, color = tone) {
-                                Text(stringResource(label), Modifier.padding(vertical = 14.dp), textAlign = TextAlign.Center)
+                if (manualSelectionOpen && selectedProfile == null) {
+                    Text(stringResource(R.string.converter_manual_title), style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        stringResource(R.string.converter_manual_description),
+                        color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(variants, key = ::converterVariantKey) { profile ->
+                            Surface(
+                                onClick = {
+                                    selectedVariant = converterVariantKey(profile)
+                                    manualSelectionOpen = false
+                                },
+                                enabled = !state.running && !state.preparing,
+                                shape = MaterialTheme.shapes.large,
+                                color = colors.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(converterProtocolName(profile), style = MaterialTheme.typography.titleMedium)
+                                    Text(profile.remarks, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                }
                             }
                         }
                     }
                 }
-                AnimatedContent(subscriptions, label = "Converter source list") { showSubscriptions ->
-                    val choices = if (showSubscriptions) ui.groups.filter {
-                        it.id.isNotBlank() && it.id !in setOf(AppConfig.ANDROMEDA_SUBSCRIPTION_ID, AETHER_DIAGNOSTIC_GROUP)
-                    }.map { it.id to it.remarks } else state.choices.map { it.guid to it.remarks }
-                    LazyColumn(Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (choices.isEmpty()) item { Text(stringResource(R.string.converter_no_sources), color = colors.onSurfaceVariant) }
-                        items(choices, key = { it.first }) { (id, label) ->
-                            Surface(onClick = {
-                                onAction(MainAction.ConvertWith(variant, id, showSubscriptions))
-                                selected = null
-                            }, shape = MaterialTheme.shapes.large, color = colors.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
-                                Text(label, Modifier.padding(horizontal = 16.dp, vertical = 16.dp), style = MaterialTheme.typography.bodyLarge)
+                if (selectedProfile != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.converter_choose_source), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                        Text(converterProtocolName(selectedProfile), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                    }
+                    Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surfaceContainerLowest) {
+                        Row(Modifier.fillMaxWidth().padding(4.dp)) {
+                            listOf(false to R.string.converter_profile, true to R.string.converter_subscription).forEach { (value, label) ->
+                                val tone by animateColorAsState(
+                                    if (subscriptions == value) colors.secondaryContainer else colors.surfaceContainerLowest,
+                                    label = "Source selector",
+                                )
+                                Surface(onClick = { subscriptions = value }, modifier = Modifier.weight(1f),
+                                    shape = MaterialTheme.shapes.extraLarge, color = tone) {
+                                    Text(stringResource(label), Modifier.padding(vertical = 14.dp), textAlign = TextAlign.Center)
+                                }
+                            }
+                        }
+                    }
+                    AnimatedContent(subscriptions, label = "Converter source list") { showSubscriptions ->
+                        val choices = if (showSubscriptions) ui.groups.filter {
+                            it.id.isNotBlank() && it.id !in setOf(AppConfig.ANDROMEDA_SUBSCRIPTION_ID, AETHER_DIAGNOSTIC_GROUP)
+                        }.map { it.id to it.remarks } else state.choices.map { it.guid to it.remarks }
+                        LazyColumn(Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (state.choicesLoading) {
+                                item {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                        Text(stringResource(R.string.converter_loading_sources), color = colors.onSurfaceVariant)
+                                    }
+                                }
+                            } else if (choices.isEmpty()) {
+                                item { Text(stringResource(R.string.converter_no_sources), color = colors.onSurfaceVariant) }
+                            } else {
+                                items(choices, key = { it.first }) { (id, label) ->
+                                    Surface(onClick = {
+                                        onAction(MainAction.ConvertWith(converterVariantKey(selectedProfile), id, showSubscriptions))
+                                        selectedVariant = null
+                                        manualSelectionOpen = false
+                                    }, enabled = !state.preparing && !state.running,
+                                        shape = MaterialTheme.shapes.large, color = colors.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                                        Text(label, Modifier.padding(horizontal = 16.dp, vertical = 16.dp), style = MaterialTheme.typography.bodyLarge)
+                                    }
+                                }
                             }
                         }
                     }

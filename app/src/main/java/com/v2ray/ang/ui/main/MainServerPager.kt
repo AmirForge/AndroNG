@@ -1,5 +1,6 @@
 package com.v2ray.ang.ui.main
 
+import com.v2ray.ang.handler.isManagedTlsRestricted
 import com.v2ray.ang.extension.isComplexType
 
 import androidx.compose.foundation.Canvas
@@ -7,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
@@ -60,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.boundsInRoot
@@ -115,9 +118,12 @@ fun GroupPagerPage(
     groupId: String,
     starredTestGuids: Set<String>,
     endpointRefreshResults: Map<String, Boolean>,
+    decoyUnsupported: Boolean,
+    decoyQuotaReached: Set<String>,
     mainViewModel: MainViewModel,
     selectedGuid: String?,
     connectedGuid: String?,
+    startingAutoSelect: Boolean,
     isPreparingAether: Boolean,
     refreshingAetherGuid: String?,
     rebuildingAether: Boolean,
@@ -135,12 +141,14 @@ fun GroupPagerPage(
     usageInfo: SubscriptionUsageInfo?,
     groupTitle: String,
     onOpenLink: (String) -> Unit,
-    contentPadding: PaddingValues
+    contentPadding: PaddingValues,
+    onAutoAction: (Boolean) -> Unit,
 ) {
     val groupStateFlow = remember(groupId) {
         mainViewModel.serverGroupState(groupId)
     }
     val groupState by groupStateFlow.collectAsStateWithLifecycle()
+    val hasAutoSelect = groupState.rows.any { it.guid.startsWith("_andro_all_preview:") }
     val canReorder = groupId.isNotEmpty() && searchQuery.isEmpty()
     val actions = remember(
         onSelectServer,
@@ -153,6 +161,11 @@ fun GroupPagerPage(
         onShareServer,
         onMoreServer,
         onRemoveServer,
+        onAutoAction,
+        hasAutoSelect,
+        startingAutoSelect,
+        decoyUnsupported,
+        decoyQuotaReached,
     ) {
         ServerRowActions(
             select = onSelectServer,
@@ -162,9 +175,14 @@ fun GroupPagerPage(
             refreshingAetherGuid = refreshingAetherGuid,
             rebuildingAether = rebuildingAether,
             connectedGuid = connectedGuid,
+            startingAutoSelect = startingAutoSelect,
             share = onShareServer,
             more = onMoreServer,
             remove = onRemoveServer,
+            autoAction = onAutoAction,
+            compactUpdateResult = hasAutoSelect,
+            decoyUnsupported = decoyUnsupported,
+            decoyQuotaReached = decoyQuotaReached,
         )
     }
     // The box floats over the list (the list scrolls underneath it), so the list is padded by the box height.
@@ -223,9 +241,14 @@ private class ServerRowActions(
     val refreshingAetherGuid: String?,
     val rebuildingAether: Boolean,
     val connectedGuid: String?,
+    val startingAutoSelect: Boolean,
     val share: (String, ProfileItem) -> Unit,
     val more: (String, ProfileItem) -> Unit,
     val remove: (String, String) -> Unit,
+    val autoAction: (Boolean) -> Unit,
+    val compactUpdateResult: Boolean,
+    val decoyUnsupported: Boolean,
+    val decoyQuotaReached: Set<String>,
 )
 
 @Composable
@@ -243,7 +266,7 @@ private fun ServerListPage(
     actions: ServerRowActions,
     onLocateHandled: () -> Unit,
     onMoveServer: (fromGuid: String, toGuid: String) -> Unit,
-    contentPadding: PaddingValues
+    contentPadding: PaddingValues,
 ) {
     if (doubleColumnDisplay) {
         val gridState = remember(groupId) {
@@ -424,11 +447,66 @@ private fun ServerListItem(
         isSelected -> 0.56f
         else -> 0.29f
     })
-    val canRefreshAether = QuickAetherProfile.canRefresh(row.profile)
+    val isAutoSelect = row.guid.startsWith("_andro_all_preview:")
+    val canRefreshAether = QuickAetherProfile.canRefresh(row.profile) && !isAutoSelect
     val isFreeProfile = row.profile.subscriptionId == com.v2ray.ang.AppConfig.ANDROMEDA_SUBSCRIPTION_ID
     val hapticFeedback = LocalHapticFeedback.current
     var cardBounds by remember(row.guid) { mutableStateOf(Rect.Zero) }
     val rebuilding = actions.rebuildingAether && actions.refreshingAetherGuid == row.guid
+    val isSpoofPolicy = row.guid.startsWith(com.v2ray.ang.handler.MmkvManager.SPOOF_POLICY_PREFIX)
+    val starting = isAutoSelect && isSelected && actions.startingAutoSelect
+    val isDecoy = isSpoofPolicy || com.v2ray.ang.core.DecoyCompatibility.isDecoyMode(row.profile.dialMode)
+    val quotaReached = isDecoy &&
+        com.v2ray.ang.handler.proParentGroupId(row.profile.subscriptionId.orEmpty()) in actions.decoyQuotaReached
+    if (isDecoy && (actions.decoyUnsupported || quotaReached)) {
+        androidx.compose.material3.Surface(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).graphicsLayer { alpha = .58f }
+                .semantics { stateDescription = selectedStateDescription.orEmpty() },
+            shape = shape,
+            color = colors.surfaceContainerLow,
+            border = androidx.compose.foundation.BorderStroke(.75.dp, outline),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    ServerCardTitle(if (isSpoofPolicy) stringResource(R.string.spoof_policy_title) else row.remarks)
+                    if (quotaReached) Text(stringResource(R.string.decoy_daily_reached),
+                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }
+                Icon(
+                    painterResource(R.drawable.ic_lock_24dp),
+                    if (quotaReached) null else stringResource(R.string.decoy_compatibility_unsupported),
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp).size(20.dp),
+                )
+            }
+        }
+        return
+    }
+    if (isAutoSelect || isSpoofPolicy) {
+        LiquidAutoSelectCard(
+            compactTitle = isSpoofPolicy,
+            checked = connected || rebuilding || starting,
+            title = stringResource(if (isSpoofPolicy) R.string.spoof_policy_title else R.string.aether_auto_select_title),
+            subtitle = if (isSpoofPolicy && !connected && !rebuilding && !starting &&
+                com.v2ray.ang.core.UploadPolicy.current?.supports(row.profile.subscriptionId) == true
+            ) "Highest Upload" else stringResource(when {
+                connected -> R.string.home_connected
+                rebuilding || starting -> R.string.connection_test_testing
+                isSpoofPolicy -> R.string.spoof_policy_lowest_ping
+                else -> R.string.social_lab_fastest
+            }),
+            enabled = connected || rebuilding || !starting && !actions.isPreparingAether,
+            modifier = Modifier.onGloballyPositioned { cardBounds = it.boundsInRoot() },
+            onCheckedChange = {
+                if (connected || rebuilding) actions.autoAction(connected)
+                else actions.refreshAether(row.guid, true, cardBounds)
+            },
+        )
+        return
+    }
     val density = LocalDensity.current
     val shake = if (rebuilding) {
         rememberInfiniteTransition(label = "Profile rebuilding").animateFloat(
@@ -467,7 +545,10 @@ private fun ServerListItem(
                     stateDescription = selectedStateDescription
                 }
             }
-            .clickable(enabled = actions.refreshingAetherGuid != row.guid) { actions.select(row.guid) }
+            .clickable(enabled = actions.refreshingAetherGuid != row.guid) {
+                if (isAutoSelect) actions.refreshAether(row.guid, true, cardBounds)
+                else actions.select(row.guid)
+            }
     ) {
         if (connected) ConnectedCardWaves(Modifier.matchParentSize())
         Column(
@@ -489,7 +570,19 @@ private fun ServerListItem(
                         AetherRefreshIcon(actions.refreshingAetherGuid == row.guid, refreshLabel)
                     }
                 }
-                if (!isFreeProfile && (doubleColumnDisplay || isAether)) {
+                if (isAutoSelect) {
+                    var expanded by remember(row.guid) { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { expanded = true }, modifier = Modifier.size(36.dp)) {
+                            Icon(painterResource(R.drawable.ic_more_vert_24dp), stringResource(R.string.acc_more), Modifier.size(24.dp))
+                        }
+                        androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            row.profile.proxyChainMembers().forEach { member ->
+                                androidx.compose.material3.DropdownMenuItem(text = { Text(member) }, onClick = { expanded = false })
+                            }
+                        }
+                    }
+                } else if (row.profile.isManagedTlsRestricted() || (!isFreeProfile && (doubleColumnDisplay || isAether))) {
                     IconButton(onClick = { actions.more(row.guid, row.profile) }, Modifier.size(36.dp)) {
                         Icon(
                             painterResource(R.drawable.ic_more_vert_24dp),
@@ -544,21 +637,31 @@ private fun ServerListItem(
                 }
             }
             Spacer(modifier = Modifier.height(3.dp))
+            val hasSubscriptionName = row.previewSubscriptionName.isNotBlank()
             Row(
-                Modifier.fillMaxWidth().padding(end = if (canRefreshAether) 84.dp else 0.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                Modifier.fillMaxWidth().padding(end = if (canRefreshAether || hasSubscriptionName) 84.dp else 0.dp),
+                horizontalArrangement = if (hasSubscriptionName) Arrangement.Start else Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    row.typeDescription,
-                    modifier = Modifier.weight(1f, fill = false),
+                    if (row.guid.startsWith("_andro_all_preview:")) "Auto select"
+                    else row.typeDescription,
+                    modifier = if (hasSubscriptionName) Modifier.fillMaxWidth(.48f) else Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.primary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (hasSubscriptionName) {
+                    Spacer(Modifier.width(6.dp))
+                    Text("│", color = colors.primary.copy(alpha = .55f), maxLines = 1)
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        ProGlowText(row.previewSubscriptionName, compact = true)
+                    }
+                }
                 Spacer(modifier = Modifier.width(8.dp))
-                if (endpointRefreshResult != null) {
+                if (endpointRefreshResult != null && !actions.compactUpdateResult) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (endpointRefreshResult) StarredDelayResult(updated = true, background = cardColor) else FailedDelayResult()
                         Text(
@@ -568,11 +671,26 @@ private fun ServerListItem(
                             maxLines = 1,
                         )
                     }
-                } else if (showStarredResult) {
+                } else if (endpointRefreshResult == null && showStarredResult) {
                     if (row.testDelayMillis > 0L) StarredDelayResult()
                     else if (row.testDelayMillis < 0L) FailedDelayResult()
                 }
             }
+        }
+        if (actions.compactUpdateResult && endpointRefreshResult == true) {
+            StarredDelayResult(
+                updated = true,
+                background = cardColor,
+                compact = true,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 11.dp),
+            )
+        } else if (actions.compactUpdateResult && endpointRefreshResult == false) {
+            Icon(
+                painterResource(android.R.drawable.stat_notify_error),
+                contentDescription = stringResource(R.string.aether_endpoint_error),
+                tint = colors.error,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 13.dp).size(12.dp),
+            )
         }
         if (canRefreshAether) {
             IconButton(
@@ -700,3 +818,8 @@ internal suspend fun PagerState.navigateToPageOptimized(
         scrollToPage(target)
     }
 }
+
+
+
+
+

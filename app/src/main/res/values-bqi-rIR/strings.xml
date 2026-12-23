@@ -929,4 +929,10 @@
     <string name="home_setup_choose">کانفیگ‌هاتون رو انتخاب کنید</string>
     <string name="aether_sni_scan_failed">اسکن SNI نتونست اتصال سالمی تأیید کنه</string>
     <string name="aether_sni_passing">SNIهای پاسخ‌دهنده: %1$s</string>
+    <string name="social_lab_share_routes">فرستادن نتیجهٔ اتصال به پنل (شناسهٔ شبکه، مسیر، زمان و اشتراک پرو اگه استفاده بوه)</string>
+    <string name="title_pref_relay_close_old">پاک‌سازی اتصال‌های مسیر قبلی</string>
+    <string name="title_pref_auto_heal_trigger">پایش اینستاگرام و یوتیوب</string>
+    <string name="title_pref_heal_ladder">ترمیم خودکار مسیر وی‌پی‌ان</string>
+    <string name="aether_lab_opener">آغازگر اتصال HTTP/3</string>
+    <string name="aether_opener_help">نوع بستهٔ UDP که پیش از دست‌دهی HTTP/3 فرستاده وِنه؛ حالت خودکار رفتار پیش‌فرض Aether ره نگه می‌داره.</string>
 </resources>

@@ -9,6 +9,16 @@ import org.junit.jupiter.api.Test
 
 class AetherSpeedSettingsTest {
     @Test
+    fun `latency only refresh ranks successful routes without transfer samples`() {
+        val settings = AetherSpeedSettings(latencyOnly = true, uploadKb = 50)
+        val current = AetherSpeedSample(pingMs = 180, connectionMs = 300)
+        val better = AetherSpeedSample(pingMs = 90, connectionMs = 200)
+        assertTrue(settings.acceptsCardRefresh(better, activePingMs = current.pingMs))
+        assertEquals(better, settings.selectReplacement(current, listOf(better)) { it })
+        assertNull(settings.selectReplacement(better, listOf(current)) { it })
+        assertNull(settings.selectReplacement(current, listOf(AetherSpeedSample())) { it })
+    }
+    @Test
     fun `a successful Instagram check gives one point at matching speed`() {
         val settings = AetherSpeedSettings(uploadKb = 0, maxPingMs = 0)
         val untested = AetherSpeedSample(pingMs = 100, connectionMs = 700, downloadMbps = 5.0)
@@ -49,7 +59,37 @@ class AetherSpeedSettingsTest {
         assertFalse(speed.acceptsCardRefresh(sample.copy(downloadedBytes = 0, downloadMbps = null)))
         val lighter = speed.copy(downloadKb = 32, timeoutSeconds = 2, cycleTimeoutSeconds = 8)
         assertEquals(lighter, lighter.forQuickScan(15))
-        assertEquals(speed.copy(cycleTimeoutSeconds = 30), original.forQuickScan(AetherSpeedSettings.radarTimeoutSeconds(verified = true)))
+        assertEquals(60_000L, AetherSpeedSettings.radarTimeoutMs(AetherScanMode.IRONCLAD))
+        val verified = speed.forVerifiedRadar()
+        assertEquals(60_000L, verified.cycleTimeoutMs)
+        assertEquals(AetherScanMode.IRONCLAD, verified.initialScan)
+        assertEquals(AetherScanMode.IRONCLAD, verified.secondaryScan)
+        assertTrue(verified.latencyOnly)
+    }
+
+    @Test
+    fun `route health accepts both service responses above the speed test ping cap`() {
+        val configured = AetherSpeedSettings(
+            maxPingMs = 400, connectTimeoutSeconds = 1, firstByteTimeoutSeconds = 1,
+            timeoutSeconds = 1, cycleTimeoutSeconds = 60,
+            lab = AetherSpeedSettings.Lab(mask = "speed-test-mask", queue = "prefetch"),
+        )
+        val sample = AetherSpeedSample(pingMs = 1_970, connectionMs = 3_561)
+        val health = configured.forRouteHealth(firstValidPing = true)
+        val measured = sample.copy(downloadMbps = 1.0)
+
+        assertFalse(configured.accepts(measured))
+        assertTrue(configured.copy(maxPingMs = 0).accepts(measured))
+        assertTrue(health.accepts(sample))
+        assertTrue(health.acceptsCardRefresh(sample, activePingMs = 2_000))
+        assertFalse(health.acceptsCardRefresh(sample, activePingMs = 1_500))
+        assertFalse(health.accepts(sample.copy(pingMs = null)))
+        assertEquals(4_000L, health.timeoutMs)
+        assertEquals(0L, health.firstByteTimeoutMs)
+        assertEquals(60_000L, health.cycleTimeoutMs)
+        assertEquals("", health.lab.mask)
+        assertEquals("prefetch", health.lab.queue)
+        assertTrue(health.firstValidPing)
     }
 
     @Test

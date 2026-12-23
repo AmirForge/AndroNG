@@ -18,6 +18,8 @@ interface MainDataSource : Closeable {
 
     fun getSelectServer(): String?
     fun setSelectServer(guid: String)
+    fun saveAutoSelectCard(winner: String, card: String?) = Unit
+    fun autoSelectCard(winner: String): String? = null
 
     fun getConfirmRemove(): Boolean
     fun hasSeenHomeCoach(): Boolean = true
@@ -28,6 +30,8 @@ interface MainDataSource : Closeable {
     fun getAetherRouteRefresh(): com.v2ray.ang.core.AetherRouteRefresh? = null
     fun getManagedRouteRefreshSchedule(group: String): com.v2ray.ang.core.ManagedRouteRefreshSchedule? = null
     fun saveAetherRouteRefresh(value: com.v2ray.ang.core.AetherRouteRefresh): Boolean = false
+    fun saveGroupRouteRefresh(group: String, revision: String, value: com.v2ray.ang.core.AetherRouteRefresh): Boolean =
+        saveAetherRouteRefresh(value)
     fun getDoubleColumnDisplay(): Boolean
     fun isGroupAllDisplayEnabled(): Boolean
 
@@ -43,6 +47,7 @@ interface MainDataSource : Closeable {
 
     fun ensureProSubscription(): String? = null
     fun ensureProSubscription(groupId: String): String? = ensureProSubscription()
+    fun ensureProSubscription(groupId: String, remarks: String): String? = ensureProSubscription(groupId)
     fun rollbackProImport(groupId: String, previousGuids: Set<String>, removeGroup: Boolean): Boolean =
         rollbackProImport(previousGuids, removeGroup)
     fun commitProImport(groupId: String, previousGuids: Set<String>): Boolean = previousGuids.isEmpty()
@@ -84,6 +89,8 @@ interface MainDataSource : Closeable {
 
     fun updateConfigViaSubAll(): SubscriptionUpdateResult
     fun updateConfigViaSub(subscriptionCache: SubscriptionCache): SubscriptionUpdateResult
+    fun updateConfigViaSubDirect(subscriptionCache: SubscriptionCache, network: android.net.Network): SubscriptionUpdateResult =
+        updateConfigViaSub(subscriptionCache)
 
     fun shareNonCustomConfigsToClipboard(guids: List<String>): Int
     fun share2QRCode(guid: String): android.graphics.Bitmap?

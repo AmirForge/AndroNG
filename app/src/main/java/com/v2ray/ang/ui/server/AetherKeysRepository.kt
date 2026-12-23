@@ -67,7 +67,9 @@ class AetherKeysRepository(private val context: Context) : AetherKeysSource {
             echDomain = text(AppConfig.PREF_AETHER_KEYS_ECH_DOMAIN, defaults.echDomain),
             fingerprint = AetherFingerprint.fromString(MmkvManager.decodeSettingsString(AppConfig.PREF_AETHER_KEYS_FINGERPRINT)),
             exitNode = text(AppConfig.PREF_AETHER_KEYS_EXIT_NODE, defaults.exitNode),
-            finalMask = text(AppConfig.PREF_AETHER_KEYS_FINAL_MASK, defaults.finalMask),
+            finalMask = AppConfig.migrateAetherFinalMask(
+                text(AppConfig.PREF_AETHER_KEYS_FINAL_MASK, defaults.finalMask),
+            ) ?: defaults.finalMask,
             dialMode = text(AppConfig.PREF_AETHER_KEYS_DIAL_MODE, defaults.dialMode),
             command = text(AppConfig.PREF_AETHER_KEYS_COMMAND, defaults.command),
         )

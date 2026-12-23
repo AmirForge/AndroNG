@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="decoy_daily_usage">All · مصرف روزانه %1$s از %2$s گیگابایت</string>
+    <string name="decoy_daily_reached">سقف مصرف روزانه پر شد</string>
+</resources>

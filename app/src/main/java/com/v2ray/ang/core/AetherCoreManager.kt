@@ -1,12 +1,16 @@
 package com.v2ray.ang.core
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.StringRes
 import com.google.gson.JsonParser
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.core.AetherRouteRefresh.Companion.matchesEndpointFamily
 import com.v2ray.ang.dto.AetherEndpoint
@@ -17,6 +21,7 @@ import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.AetherFingerprint
 import com.v2ray.ang.enums.AetherIpVersion
 import com.v2ray.ang.enums.AetherObfuscation
+import com.v2ray.ang.enums.AetherOpener
 import com.v2ray.ang.enums.AetherProtocol
 import com.v2ray.ang.enums.AetherPsiphon
 import com.v2ray.ang.enums.AetherPsiphonCdnSet
@@ -27,13 +32,17 @@ import com.v2ray.ang.enums.AetherTorBridges
 import com.v2ray.ang.enums.AetherTorRelays
 import com.v2ray.ang.enums.AetherTransport
 import com.v2ray.ang.fmt.AetherFmt
+import com.v2ray.ang.handler.ControlPanelRepository
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.ProSubscriptionStore
+import com.v2ray.ang.handler.proGroupNumber
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
@@ -417,11 +426,17 @@ object AetherCoreManager {
                     // key it does not have; without the flag the core sends both whole.
                     if (profile.aetherFragment == true) {
                         add("--fragment")
-                        AetherRange.parse(profile.aetherFragmentSize, AetherRange.FRAGMENT_SIZE)
+                        val size = profile.aetherFragmentSize?.takeUnless { it.isBlank() } ?: AppConfig.AETHER_DEFAULT_FRAGMENT_SIZE
+                        val delay = profile.aetherFragmentDelay?.takeUnless { it.isBlank() } ?: AppConfig.AETHER_DEFAULT_FRAGMENT_DELAY
+                        AetherRange.parse(size, AetherRange.FRAGMENT_SIZE)
                             ?.let { addAll(listOf("--fragment-size", it.toString())) }
-                        AetherRange.parse(profile.aetherFragmentDelay, AetherRange.FRAGMENT_DELAY)
+                        AetherRange.parse(delay, AetherRange.FRAGMENT_DELAY)
                             ?.let { addAll(listOf("--fragment-delay", it.toString())) }
                     }
+                } else if (protocol.overMasque && transport == AetherTransport.HTTP3 &&
+                    Build.SUPPORTED_ABIS?.firstOrNull() != "x86"
+                ) {
+                    addAll(listOf("--opener", AetherOpener.fromString(profile.aetherOpener).type))
                 }
                 // Encrypted Client Hello hides the server name of the MASQUE handshake, on either carrier and both hops,
                 // with the key of the HTTPS record of the ECH domain, asked of the ECH resolver.
@@ -795,6 +810,12 @@ object AetherCoreManager {
         skipMasqueHttp2DataCheck: Boolean = false,
         fastConnect: Boolean? = null,
         sessionSkipInitialDataCheck: Boolean = true,
+        tcpReceiveBufferKiB: Int? = null,
+        tcpSendBufferKiB: Int? = null,
+        labOutrole: Boolean = false,
+        labUnderlay: Network? = null,
+        labSkipOuterMask: Boolean = false,
+        readOnlyHistory: Boolean = !markSession,
     ): Process {
         if (torModeOf(arguments) != AetherTor.OFF || psiphonModeOf(arguments) != AetherPsiphon.OFF) {
             throw IOException("Unsupported Aether connection mode")
@@ -807,13 +828,47 @@ object AetherCoreManager {
             LogUtil.w(AppConfig.TAG, "AetherCore: the renewed keys could not all be moved into place; the keys not moved yet stay in use")
         }
         val keys = keysDir ?: workDir
+        val h2Session = markSession && protocolOf(arguments).overMasque &&
+            masqueTransportOf(arguments) == AetherTransport.HTTP2
+        val builtInUpstream = "socks5://${AppConfig.LOOPBACK}:$secondarySocksPort"
+        val labSession = BuildConfig.DEBUG && h2Session && labOutrole && protocolOf(arguments) == AetherProtocol.MASQUE
+        val underlay = labUnderlay?.takeIf { labSession && valueAfter(arguments, UPSTREAM) == builtInUpstream }
         val builder = ProcessBuilder(listOf(binary(context).absolutePath) + arguments)
             .directory(workDir)
             .redirectErrorStream(true)
         builder.environment().apply {
+            if (readOnlyHistory) put("AETHER_LASTCONN_READ_ONLY", "1")
             put(OWNER_ENV, android.os.Process.myPid().toString())
             if (markSession) {
                 put(SESSION_ENV, "1")
+                if (BuildConfig.DEBUG) {
+                    put("AETHER_DOWNLOAD_DIAGNOSTICS", "1")
+                }
+            }
+            if (protocolOf(arguments).overMasque && masqueTransportOf(arguments) == AetherTransport.HTTP2) {
+                val receiveKiB = tcpReceiveBufferKiB ?: AppConfig.DEFAULT_AETHER_TCP_RECEIVE_BUFFER_KIB
+                val sendKiB = tcpSendBufferKiB ?: AppConfig.DEFAULT_AETHER_TCP_SEND_BUFFER_KIB
+                AetherTcpBuffer.bytes(receiveKiB)?.let { put("AETHER_NETSTACK_TCP_RX", it.toString()) }
+                AetherTcpBuffer.bytes(sendKiB)?.let { put("AETHER_NETSTACK_TCP_TX", it.toString()) }
+            }
+            if (h2Session) {
+                if (MmkvManager.decodeSettingsBool(AppConfig.PREF_AETHER_H2_INCREMENTAL_SEND, AppConfig.DEFAULT_AETHER_H2_INCREMENTAL_SEND)) {
+                    put("AETHER_H2_INCREMENTAL_SEND", "1")
+                }
+                if (MmkvManager.decodeSettingsBool(AppConfig.PREF_AETHER_H2_RETAIN_PACKETS, AppConfig.DEFAULT_AETHER_H2_RETAIN_PACKETS)) {
+                    put("AETHER_NETSTACK_RETAIN_TX", "1")
+                }
+            }
+            if (labSession) {
+                for (option in OutroleLabOption.entries) {
+                    if (option.environmentKey != null && option.enabled()) put(option.environmentKey, "1")
+                }
+                if (underlay != null) put("AETHER_H2_ANDROID_NETWORK", underlay.networkHandle.toULong().toString())
+                put("AETHER_H2_OUTER_MODE", when {
+                    underlay != null -> "physical"
+                    valueAfter(arguments, UPSTREAM) == builtInUpstream -> if (labSkipOuterMask) "xray_without_mask" else "xray"
+                    else -> "configured"
+                })
             }
             if ((markSession || skipMasqueHttp2DataCheck) && "--h2" in arguments) {
                 if (skipMasqueHttp2DataCheck || sessionSkipInitialDataCheck) put("AETHER_MASQUE_NO_DATA_CHECK", "1")
@@ -948,7 +1003,7 @@ object AetherCoreManager {
             runProbeRace(context, core.arguments, commands, "local-test-$probePort", {}, keysDir, block)
         } else {
             runCore(context, standaloneArguments(core.arguments, exitPort), "local-test-$probePort", {}, keysDir,
-                skipMasqueHttp2DataCheck, block)
+                skipMasqueHttp2DataCheck, core.tcpReceiveBufferKiB, core.tcpSendBufferKiB, block)
         }
     }
 
@@ -982,6 +1037,8 @@ object AetherCoreManager {
         onOutput: (String) -> Unit,
         keysDir: File?,
         skipMasqueHttp2DataCheck: Boolean = false,
+        tcpReceiveBufferKiB: Int? = null,
+        tcpSendBufferKiB: Int? = null,
         block: suspend (output: ReceiveChannel<String>) -> T?,
     ): T? {
         // A cancellation can land while the spawn runs or while its result is on the way back to this
@@ -994,7 +1051,8 @@ object AetherCoreManager {
                 try {
                     reapStale(context, null)
                     startProcess(context, arguments, keysDir = keysDir,
-                        skipMasqueHttp2DataCheck = skipMasqueHttp2DataCheck).also(spawned::set)
+                        skipMasqueHttp2DataCheck = skipMasqueHttp2DataCheck,
+                        tcpReceiveBufferKiB = tcpReceiveBufferKiB, tcpSendBufferKiB = tcpSendBufferKiB).also(spawned::set)
                 } catch (e: IOException) {
                     LogUtil.e(AppConfig.TAG, "AetherCore: failed to launch $source", e)
                     null
@@ -1099,13 +1157,18 @@ object AetherCoreManager {
      * for the caller has just told the test service to cancel them.
      */
     @Synchronized
-    fun start(
+    internal fun start(
         context: Context,
         core: AetherCore,
         afterProbes: Boolean = false,
         profileGuid: String? = null,
         keysDir: File? = null,
         directNetwork: Network? = null,
+        labUnderlay: Network? = null,
+        useNetworkDefaults: Boolean = false,
+        seamlessRoutes: Boolean = false,
+        currentUplink: (() -> Network?)? = null,
+        onRouteRejected: ((List<String>, AetherStartupFailure) -> Unit)? = null,
         onExit: () -> Unit,
     ) {
         stop()
@@ -1122,13 +1185,23 @@ object AetherCoreManager {
             keysDir = keysDir,
             fastConnect = core.fastConnect,
             skipInitialDataCheck = core.skipInitialDataCheck ?: (core.fastConnect != true),
+            tcpReceiveBufferKiB = core.tcpReceiveBufferKiB,
+            tcpSendBufferKiB = core.tcpSendBufferKiB,
+            labOutrole = core.labOutrole,
+            labUnderlay = labUnderlay,
+            labSkipOuterMask = core.labSkipOuterMask,
             onExit = onExit,
         )
+        next.seamlessRoutes = seamlessRoutes
+        next.currentUplink = currentUplink
         next.alternatives = core.alternatives.map { withLogLevel(it, logLevel) }
         session = next
         stoppedForEchKey = false
         stoppedChainEnd = null
-        lifecycle.execute { open(next, appContext, arguments, afterProbes, core.exit.key, profileGuid, directNetwork) }
+        lifecycle.execute {
+            open(next, appContext, arguments, afterProbes, core.exit.key, profileGuid, directNetwork,
+                useNetworkDefaults, onRouteRejected)
+        }
     }
 
     /**
@@ -1202,7 +1275,10 @@ object AetherCoreManager {
     fun stop() {
         val current = session ?: return
         session = null
+        current.startupJob.cancel()
         lifecycle.execute {
+            current.router?.close()
+            current.switchProcesses.forEach { it.destroyForcibly() }
             current.race?.close()
             current.process?.let { end(it, current.context) }
         }
@@ -1212,21 +1288,202 @@ object AetherCoreManager {
         awaitReady(timeoutMs, READY_POLL_MS, { isRunning }, {
             session?.let { target ->
                 val fastScan = target.fastScan
-                target.wordSeen && answersSocks(target.port) && session === target && (fastScan?.markReady() != false)
+                val port = target.switchedRoute?.port ?: target.backendPort ?: target.port
+                (target.wordSeen && answersSocks(port) && session === target && (fastScan?.markReady() != false))
+                    .also { if (it) target.routeReady = true }
             } == true
         })
 
     internal fun activeRoute(core: AetherCore): AetherCore =
         session?.winningArguments?.let { core.copy(arguments = it, alternatives = emptyList()) } ?: core
 
+    internal fun supportsLiveSwitch(): Boolean = session?.router != null
+
+    @Synchronized
+    internal fun relayPort(): Int? = session?.takeIf { it.router != null }?.port
+
+    @Synchronized
+    internal fun switchedRoutePort(): Int? = session?.switchedRoute?.port
+
+    @Synchronized
+    internal fun takeTunnelFailure(): String? = session?.let { target ->
+        target.tunnelFailure.also { target.tunnelFailure = null }
+    }
+
+    @Synchronized
+    internal fun recordLiveProbeFailure(expected: RouteSnapshot?) {
+        val target = session ?: return
+        if (expected != null && routeSnapshot() == expected) {
+            target.lastRouteFailureMs = SystemClock.elapsedRealtime()
+        }
+    }
+
+    @Synchronized
+    internal fun closeLiveRouteSockets(): Int = session?.router?.closeActiveSockets() ?: 0
+
+    internal fun liveBackendExited(): Boolean = session?.backendExited == true
+
+    @Synchronized
+    internal fun recentTunnelFailure(): Boolean = session?.let { target ->
+        target.backendExited || target.lastTunnelEndMs?.let { SystemClock.elapsedRealtime() - it in 0L..90_000L } == true
+    } == true
+
+    private fun retainRelayAfterExit(target: Session): Boolean {
+        if (!target.routeReady || target.router == null) return false
+        target.backendExited = true
+        target.tunnelFailure = "backend_process_exited"
+        target.lastRouteFailureMs = SystemClock.elapsedRealtime()
+        VpnDiagnosticJournal.record("aether_backend_exited relay_retained=true route_started_ms=${target.startedAt}")
+        LogUtil.w(AppConfig.TAG, "Aether: live backend exited; keeping VPN relay available, mode=vpn")
+        return true
+    }
+
+    internal fun tunnelFailureReason(line: String): String? = when {
+        "MASQUE tunnel ended:" in line && "tunnel exited: masque: h2 keepalive" in line -> "h2_keepalive"
+        "MASQUE tunnel ended:" in line && "tunnel exited:" in line -> "tunnel_exited"
+        "MASQUE tunnel ended:" in line && "tunnel startup timed out" in line -> "startup_timeout"
+        "MASQUE tunnel ended:" in line && "tunnel failed before validation" in line -> "validation_failed"
+        "MASQUE tunnel closed; reconnecting" in line -> "tunnel_closed"
+        else -> null
+    }
+
+    @Synchronized
+    private fun noteTunnelFailure(target: Session, line: String, switchedProcess: Process? = null) {
+        if (session !== target || target.router == null || !target.routeReady ||
+            target.switchedRoute?.process !== switchedProcess
+        ) return
+        if (InstagramDiagnostics.isRouteFailure(line)) target.lastRouteFailureMs = SystemClock.elapsedRealtime()
+        tunnelFailureReason(line)?.let {
+            target.tunnelFailure = it
+            target.lastTunnelEndMs = SystemClock.elapsedRealtime()
+            target.lastRouteFailureMs = SystemClock.elapsedRealtime()
+            val detail = when {
+                "broken pipe" in line -> "broken_pipe"
+                "timeout" in line -> "timeout"
+                "reset by peer" in line -> "connection_reset"
+                else -> "na"
+            }
+            VpnDiagnosticJournal.record("aether_tunnel_end reason=$it detail=$detail route_started_ms=${target.startedAt}")
+        }
+    }
+
+    internal class LiveRoute internal constructor(val port: Int, val process: Process) {
+        @Volatile var observedRoute: AetherScanResult? = null
+        @Volatile var trialOwner: AetherSessionRelay? = null
+    }
+
+    internal fun startLiveRoute(core: AetherCore, keys: File): LiveRoute? {
+        val target = session ?: return null
+        if (target.router == null) return null
+        if (target.switchProcesses.size >= 5) return null
+        val port = AetherDelayTester.allocateTestPort(target.port)
+        val args = withListener(core.arguments, listenerFlagOf(core.arguments), port)
+        val process = startProcess(target.context, args, markSession = true, readOnlyHistory = true, keysDir = keys, exitKey = core.exit.key,
+            fastConnect = target.fastConnect, sessionSkipInitialDataCheck = target.skipInitialDataCheck,
+            tcpReceiveBufferKiB = target.tcpReceiveBufferKiB, tcpSendBufferKiB = target.tcpSendBufferKiB,
+            labOutrole = target.labOutrole, labUnderlay = target.labUnderlay, labSkipOuterMask = target.labSkipOuterMask)
+        synchronized(this) {
+            if (session !== target || target.switchProcesses.size >= 5) {
+                process.destroyForcibly()
+                return null
+            }
+            target.switchProcesses.add(process)
+        }
+        val live = LiveRoute(port, process)
+        thread(name = "aether-live-route-output", isDaemon = true) {
+            runCatching {
+                process.inputStream.bufferedReader().forEachLine { line ->
+                    relay(line, "aether")
+                    connectionCandidate(args, line)?.let { live.observedRoute = it }
+                    noteTunnelFailure(target, line, process)
+                }
+            }
+            process.waitFor()
+            target.switchProcesses.remove(process)
+            val active = synchronized(this) {
+                session === target && target.switchedRoute?.process === process &&
+                    !retainRelayAfterExit(target) && release(target)
+            }
+            if (active) target.onExit()
+        }
+        return live
+    }
+
+    internal fun stalledFlows(close: Boolean = false) =
+        session?.router?.stalledFlows(System.nanoTime() / 1_000_000L, close) ?: 0
+
+    internal fun activityInterval() = session?.router?.activity(System.nanoTime() / 1_000_000L) ?: 25_000L
+
+    @Synchronized
+    internal fun beginTrial(route: LiveRoute): Boolean {
+        val owner = session ?: return false
+        if (!route.process.isAlive || route.process !in owner.switchProcesses) return false
+        val router = owner.router ?: return false
+        if (!router.begin(route.port) { runCatching { route.process.destroyForcibly() } }) return false
+        route.trialOwner = router
+        return true
+    }
+
+    @Synchronized
+    internal fun discardTrial(route: LiveRoute) {
+        if (session?.switchedRoute === route) return
+        val router = route.trialOwner
+        route.trialOwner = null
+        if (router?.rollback(route.port) == true)
+            VpnDiagnosticJournal.recordOperational("route_trial outcome=rollback port=${route.port}")
+        runCatching { route.process.destroyForcibly() }
+    }
+
+    @Synchronized
+    internal fun commitLiveRoute(
+        route: LiveRoute, core: AetherCore, candidate: AetherScanResult, reason: String,
+        recovery: Boolean = false, allowNewCleanup: Boolean = true,
+    ): Boolean {
+        val target = session ?: return false
+        if (!route.process.isAlive || route.process !in target.switchProcesses) return false
+        val router = target.router ?: return false
+        if (route.trialOwner !== router || route.observedRoute?.endpoint?.let { it != candidate.endpoint } == true) return false
+        val winning = AetherRouteHistory.argumentsWithCandidate(core.arguments, candidate) ?: core.arguments
+        val manageDrain = allowNewCleanup && InstagramDiagnostics.enabled(InstagramDiagnostics.RELAY_CLOSE_OLD)
+        val suspicious = InstagramDiagnostics.previousSuspicious(
+            target.lastRouteFailureMs, SystemClock.elapsedRealtime(), recovery,
+        )
+        val details = router.switchTo(
+            route.port, closeFailedConnections = recovery || manageDrain && suspicious, reason = reason,
+            manageDrain = manageDrain, previousSuspicious = suspicious,
+            report = VpnDiagnosticJournal::record,
+        ) {
+            route.process.destroyForcibly()
+            LogUtil.i(AppConfig.TAG, "Aether: previous route drained")
+        } ?: return false
+        route.trialOwner = null
+        target.switchedRoute = route
+        target.backendExited = false
+        target.tunnelFailure = null
+        target.lastTunnelEndMs = null
+        target.lastRouteFailureMs = null
+        target.routeReady = true
+        if (recovery) target.source = Source.FALLBACK
+        target.winningArguments = winning
+        target.exactRoute = candidate
+        target.observedRoute = candidate
+        target.activeSni = valueAfter(core.arguments, "--masque-sni")
+        VpnDiagnosticJournal.recordOperational("aether_route_committed recovery=$recovery route_started_ms=${target.startedAt} $details")
+        return true
+    }
+
     internal data class RouteSnapshot(
         val startedAt: Long,
         val source: Source,
         val candidate: AetherScanResult?,
+        val sni: String? = null,
     )
 
+    @Synchronized
     internal fun routeSnapshot(): RouteSnapshot? = session?.let { target ->
-        RouteSnapshot(target.startedAt, target.source, target.observedRoute ?: target.exactRoute)
+        RouteSnapshot(target.startedAt, target.source,
+            target.switchedRoute?.observedRoute ?: target.observedRoute ?: target.exactRoute,
+            target.activeSni)
     }
 
     internal suspend fun awaitReady(
@@ -1277,6 +1534,19 @@ object AetherCoreManager {
     internal fun relay(line: String, source: String) {
         val text = line.trim()
         if (text.isEmpty()) return
+        if (BuildConfig.DEBUG && source == "aether") {
+            val marker = when {
+                "[download-path] socks_bytes=" in text -> "[download-path]"
+                "[outrole-download] port=25895 " in text -> "[outrole-download]"
+                "[download-timeline] port=25895 " in text -> "[download-timeline]"
+                "[outer-tcp] " in text -> "[outer-tcp]"
+                else -> null
+            }
+            if (marker != null) {
+                Log.i(AetherRouteRefresh.DIAGNOSTIC_LOG_TAG, text.substring(text.indexOf(marker)))
+                return
+            }
+        }
         // Psiphon's report of the countries it can leave from is kept for the editor's list.
         PsiphonServerList.regionsOf(text)?.let(PsiphonServerList::remember)
         val message = "[$source] $text"
@@ -1821,73 +2091,181 @@ object AetherCoreManager {
     }
 
     private fun open(
-        target: Session, context: Context, arguments: List<String>, afterProbes: Boolean, exitKey: String,
-        profileGuid: String?, directNetwork: Network?,
+        target: Session, context: Context, originalArguments: List<String>, afterProbes: Boolean, exitKey: String,
+        profileGuid: String?, directNetwork: Network?, useNetworkDefaults: Boolean,
+        onRouteRejected: ((List<String>, AetherStartupFailure) -> Unit)?,
     ) {
         if (session !== target) return
         if (afterProbes && !awaitProbeCores(context)) {
             LogUtil.w(AppConfig.TAG, "AetherCore: a core of a test or scan is still up; the session starts beside it")
         }
         if (session !== target) return
-        reapStale(context, listenerAddressOf(arguments))
         val directProfile = profileGuid != null &&
-            torModeOf(arguments) == AetherTor.OFF && psiphonModeOf(arguments) == AetherPsiphon.OFF
-        val ipv6Only = directProfile && AetherRouteRefresh.read().ipv6Only
-        val transport = masqueTransportOf(arguments)
-        val learned = if (directProfile && directNetwork != null && AetherRouteRefresh.directNetwork(context) == directNetwork) {
-            AetherNetworkMemory.cached(context, directNetwork)?.let {
-                AetherRouteHistory.forNetwork(it.asn, protocolOf(arguments), transport)
+            torModeOf(originalArguments) == AetherTor.OFF && psiphonModeOf(originalArguments) == AetherPsiphon.OFF
+        val masque = protocolOf(originalArguments).overMasque
+        val physical = directNetwork ?: if (directProfile && masque) startupPolicyNetwork(context) else null
+        val cached = if (directProfile && physical != null) AetherNetworkMemory.cached(context, physical) else null
+        val lookup = if (cached == null && directProfile && physical != null) target.startupScope.async {
+            try {
+                withTimeoutOrNull(1_200L) { AetherNetworkMemory.identify(context, physical) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                VpnDiagnosticJournal.record("aether_asn_lookup failed=${error.javaClass.simpleName}")
+                null
             }
         } else null
+        val profile = profileGuid?.takeIf { masque }?.let(MmkvManager::decodeServerConfig)
+        val policyRefresh = if (profileGuid != null && profile?.aetherCommand?.isNullOrBlank() == true) target.startupScope.async {
+            startupManagedSni(target, context, profileGuid, physical ?: startupPolicyNetwork(context))
+        } else null
+        if (session !== target) return
+        val arguments = originalArguments
+        reapStale(context, listenerAddressOf(arguments))
+        if (target.seamlessRoutes) {
+            try {
+                val backend = AetherDelayTester.allocateTestPort(target.port)
+                target.backendPort = backend
+                target.router = AetherSessionRelay(target.port, backend) {
+                    lifecycle.execute {
+                        target.race?.close()
+                        target.process?.destroyForcibly()
+                        LogUtil.i(AppConfig.TAG, "Aether: previous route drained")
+                    }
+                }
+                if (session !== target) {
+                    target.router?.close()
+                    return
+                }
+            } catch (error: IOException) {
+                LogUtil.w(AppConfig.TAG, "Aether: stable route listener startup failed", error)
+                if (release(target)) target.onExit()
+                return
+            }
+        }
+        val ipv6Only = directProfile && AetherRouteRefresh.read().ipv6Only
+        val transport = masqueTransportOf(arguments)
+        fun uplink() = target.currentUplink?.invoke() ?: AetherRouteRefresh.directNetwork(context)
+        val identity = cached ?: try {
+            kotlinx.coroutines.runBlocking { lookup?.await() }
+        } catch (_: CancellationException) { return }
+        val startupAsn = identity?.asn?.takeIf { physical != null && (uplink() ?: startupPolicyNetwork(context)) == physical }
+        val panelSni = if (startupAsn != null && physical != null && masque && profile?.aetherCommand?.isNullOrBlank() == true) {
+            val chosen = try {
+                kotlinx.coroutines.runBlocking { AetherNetworkMemory.panelSni(context, physical, startupAsn) }
+            } catch (_: CancellationException) { return }
+            chosen.takeIf { (uplink() ?: startupPolicyNetwork(context)) == physical }
+        } else null
+        if (session !== target) return
+        VpnDiagnosticJournal.recordOperational("startup_selection cached_asn=${cached != null} elapsed_ms=${SystemClock.elapsedRealtime() - target.startedAt}")
+        val learned = if (startupAsn != null && directNetwork != null && uplink() == directNetwork)
+            AetherRouteHistory.forNetwork(startupAsn, protocolOf(arguments), transport) else null
+        val policy = try {
+            kotlinx.coroutines.runBlocking { policyRefresh?.await() }
+        } catch (_: CancellationException) { return }
+        if (session !== target) return
+        val manualSni = profile?.let { ManagedConnectionPolicy.effectiveManualMasqueSni(it, policy) }
+        val managedSni = profile?.let { policy?.masqueSni(it) }
+        val profileSniList = profile?.takeIf { it.aetherCommand.isNullOrBlank() }?.aetherMasqueSni
+            ?.let(AetherFmt::normalizeMasqueSniList)?.takeIf { ',' in it }
+        val startupSni = manualSni ?: profileSniList ?: AetherNetworkMemory.selectSni(manualSni, panelSni,
+            managedSni ?: profile?.takeIf { it.aetherCommand.isNullOrBlank() }
+                ?.aetherMasqueSni?.takeIf(AetherFmt::isMasqueSni))
+        val networkArguments = AetherNetworkMemory.withPanelSni(arguments, startupSni)
+        fun withStartupSni(command: List<String>) = AetherNetworkMemory.withPanelSni(command, startupSni)
+        if (protocolOf(arguments).overMasque) {
+            val source = when {
+                manualSni != null -> "manual"
+                profileSniList != null -> "profile_list"
+                panelSni != null -> "endpoint_monitoring"
+                managedSni != null -> "connection_policy"
+                else -> "profile_or_builtin"
+            }
+            VpnDiagnosticJournal.record("aether_startup_sni source=$source sni=${valueAfter(networkArguments, "--masque-sni")}")
+        }
         val profileHistory = if (profileGuid != null && directProfile && directNetwork != null &&
             AetherRouteRefresh.directNetwork(context) == directNetwork
         ) AetherRouteHistory.forProfileNetwork(context, directNetwork, profileGuid, arguments) else null
-        val backup = AetherRouteHistory.backupArguments(arguments, profileHistory?.candidates().orEmpty(), ipv6Only)
+        val backup = AetherRouteHistory.backupArguments(networkArguments, profileHistory?.candidates().orEmpty(), ipv6Only)
+            ?.let { AetherNetworkMemory.withPanelSni(it, startupSni) }
         val hasPrimary = AetherRouteHistory.candidateOf(arguments) != null
-        if (target.alternatives.size > 1 || backup != null && hasPrimary) {
+        val savedRoutes = AetherRouteHistory.rememberedArguments(arguments, learned?.candidates().orEmpty(), ipv6Only)
+            .map(::withStartupSni).distinctBy(AetherRouteHistory::fingerprint)
+        val remembered = savedRoutes.filterNot {
+            AetherRouteHistory.fingerprint(it) == AetherRouteHistory.fingerprint(networkArguments)
+        }
+        val suggested = if (useNetworkDefaults && directProfile && directNetwork != null && uplink() == directNetwork) {
+            startupAsn?.let { asn ->
+                AetherNetworkMemory.routeCommands(asn, networkArguments, ipv6Only)
+                    .map(::withStartupSni).distinctBy(AetherRouteHistory::fingerprint)
+            }.orEmpty()
+        } else emptyList()
+        if (remembered.isNotEmpty() || suggested.isNotEmpty() || target.alternatives.size > 1 || backup != null && hasPrimary) {
             val history = profileGuid?.takeIf { directProfile }?.let { AetherRouteHistory.forProfile(context, it) }
             val preferred = history?.preferred
             val configured = AetherRouteHistory.order(target.alternatives, preferred)
-            val remembered = learned?.candidates()?.firstNotNullOfOrNull { route ->
-                if (!route.matchesEndpointFamily(ipv6Only)) return@firstNotNullOfOrNull null
-                configured.firstOrNull { AetherRouteHistory.candidateOf(it) == route }
-                    ?: arguments.takeIf {
-                        configured.size < 50 && protocolOf(it) == AetherProtocol.MASQUE && transport == AetherTransport.HTTP2
-                    }?.let { AetherRouteHistory.argumentsWithCandidate(it, route) }
+            val preferredRoute = savedRoutes.firstOrNull { command ->
+                startupSni == null || valueAfter(command, "--masque-sni") == startupSni
             }
             val commands = when {
-                backup != null && hasPrimary -> (listOf(arguments, backup) + configured).distinctBy {
+                suggested.isNotEmpty() -> suggested +
+                    listOf(networkArguments, freshScanArguments(networkArguments, ipv6Only)) +
+                    remembered + listOfNotNull(backup) + configured
+                remembered.isNotEmpty() -> listOf(networkArguments) + remembered + listOfNotNull(backup) + configured
+                backup != null && hasPrimary -> (listOf(networkArguments, backup) + configured).distinctBy {
                     AetherRouteHistory.fingerprint(it)
                 }.take(50)
-                remembered != null -> listOf(remembered) + configured.filter { it != remembered }
                 else -> configured
+            }.let { if (startupSni != null && suggested.isEmpty()) listOf(networkArguments) + it else it }
+                .let { listOfNotNull(preferredRoute) + it }
+                .let { startupCandidates(it, startupSni) }
+            if (commands.size < 2) {
+                val command = commands.firstOrNull() ?: networkArguments
+                val scan = freshScanArguments(networkArguments, ipv6Only).takeIf { directProfile && hasPrimary }
+                VpnDiagnosticJournal.recordOperational("aether_startup single_candidate_after_dedup=true")
+                openSingle(target, context, command, exitKey, retryArguments = scan?.takeIf { it != command })
+                return
             }
             val selected = AtomicInteger(-1)
             val observed = ConcurrentHashMap<Int, AetherScanResult>()
             val race = AetherEndpointRace(
-                listenPort = target.port,
+                listenPort = target.backendPort ?: target.port,
                 commands = commands,
                 startProcess = { command, port ->
-                    if (command == backup && AetherRouteRefresh.directNetwork(context) != directNetwork) {
+                    if ((panelSni != null || command == backup || command in suggested || command in remembered) &&
+                        (uplink() ?: startupPolicyNetwork(context)) != physical) {
                         throw IOException("Underlying network changed before starting the saved route")
                     }
                     startProcess(
-                        context, withListener(command, listenerFlagOf(command), port), markSession = true, exitKey = exitKey,
+                        context, withListener(command, listenerFlagOf(command), port), markSession = true, readOnlyHistory = true, exitKey = exitKey,
                         keysDir = target.keysDir, fastConnect = target.fastConnect,
                         sessionSkipInitialDataCheck = target.skipInitialDataCheck,
+                        tcpReceiveBufferKiB = target.tcpReceiveBufferKiB,
+                        tcpSendBufferKiB = target.tcpSendBufferKiB,
+                        labOutrole = target.labOutrole,
+                        labUnderlay = target.labUnderlay,
+                        labSkipOuterMask = target.labSkipOuterMask,
                     )
                 },
                 onOutput = { relay(it, "aether") },
                 onFailure = { LogUtil.w(AppConfig.TAG, "AetherCore: endpoint race operation failed, mode=session", it) },
+                validate = { command, port ->
+                    (panelSni == null && command !in remembered && suggested.isEmpty()) || AetherDelayTester.requestDelay(
+                        port, AppConfig.DELAY_TEST_URL_CLOUDFLARE,
+                        System.nanoTime() + TimeUnit.SECONDS.toNanos(3), AetherDelayTester.ProbeCalls(), firstSuccess = true,
+                    ) > 0
+                },
                 onWinner = { index ->
                     selected.set(index)
                     target.winningArguments = commands[index]
+                    target.activeSni = valueAfter(commands[index], "--masque-sni")
+                    VpnDiagnosticJournal.record("aether_startup_sni_selected sni=${target.activeSni}")
                     val expected = AetherRouteHistory.candidateOf(commands[index])
                     val actual = observed[index]
                     target.source = when {
                         commands[index] == backup -> Source.FALLBACK
-                        commands[index] == remembered && (actual == null || actual == expected) -> Source.STORED
-                        remembered != null -> Source.FALLBACK
+                        commands[index] in suggested -> Source.STORED
+                        commands[index] in remembered && (actual == null || actual == expected) -> Source.STORED
                         else -> Source.NORMAL
                     }
                     target.exactRoute = expected
@@ -1903,27 +2281,31 @@ object AetherCoreManager {
                             if (session === target) {
                                 target.race = null
                                 target.source = Source.FALLBACK
-                                val scan = freshScanArguments(arguments, AetherRouteRefresh.read().ipv6Only)
+                                val scan = freshScanArguments(networkArguments, AetherRouteRefresh.read().ipv6Only)
                                 val turbo = turboStartupScan(scan)
                                 LogUtil.i(AppConfig.TAG, "AetherCore: saved routes failed, scanning for a new route")
                                 openSingle(target, context, turbo ?: scan, exitKey, retryArguments = scan.takeIf { turbo != null })
                             }
                         }
-                    } else if (release(target)) target.onExit()
+                    } else if (releaseInitialRoute(target)) target.onExit()
                 },
-                preferFirst = backup != null || remembered != null ||
+                preferFirst = suggested.isNotEmpty() || backup != null || remembered.isNotEmpty() ||
                     (preferred != null && AetherRouteHistory.fingerprint(commands.first()) == preferred),
-                waitForPrimary = backup != null && hasPrimary,
+                waitForPrimary = remembered.isNotEmpty() || suggested.isNotEmpty() || backup != null && hasPrimary,
+                primaryGraceMs = 750L.takeIf { target.seamlessRoutes || remembered.isNotEmpty() || suggested.isNotEmpty() },
                 timeoutMs = if (directProfile) 8_000L else null,
-                rejectOutput = { line -> directProfile && (line.contains("h2 connect-ip status 400") ||
+                rejectOutput = { line -> directProfile && (
+                    (line.contains("tunnel failed before validation") && line.contains("h2 connect-ip status 400")) ||
                     (line.contains("last known-good gateway") && line.contains("rescanning"))) },
                 onCandidateOutput = { index, line ->
+                    if (selected.get() == index) noteTunnelFailure(target, line)
                     if (directProfile) connectionCandidate(commands[index], line)?.let {
                         observed[index] = it
                         if (selected.get() == index) target.observedRoute = it
                     }
                 },
-                onCandidateRejected = { index ->
+                onCandidateRejected = { index, reason ->
+                    onRouteRejected?.invoke(commands[index], reason)
                     if (profileHistory != null) AetherRouteHistory.candidateOf(commands[index])?.let { rejected ->
                         lifecycle.execute {
                             if (session === target && AetherRouteRefresh.directNetwork(context) == directNetwork) {
@@ -1931,10 +2313,13 @@ object AetherCoreManager {
                             }
                         }
                     }
-                    remembered?.takeIf { it == commands[index] }?.let { AetherRouteHistory.candidateOf(it) }?.let { rejected ->
+                    commands[index].takeIf { it in remembered }?.let { command ->
+                        AetherRouteHistory.candidateOf(command)?.copy(masqueSni = valueAfter(command, "--masque-sni"))
+                    }?.let { rejected ->
                         lifecycle.execute {
-                            if (session === target && AetherRouteRefresh.directNetwork(context) == directNetwork) {
+                            if (session === target && uplink() == directNetwork) {
                                 learned?.recordFailure(rejected)
+                                if (rejected.masqueSni != null) learned?.recordFailure(rejected.copy(masqueSni = null))
                             }
                         }
                     }
@@ -1952,7 +2337,7 @@ object AetherCoreManager {
             return
         }
         val scan = if (directProfile && !hasPrimary) {
-            freshScanArguments(arguments, ipv6Only)
+            freshScanArguments(networkArguments, ipv6Only)
         } else null
         val turbo = scan?.let(::turboStartupScan)
         if (backup != null && scan != null) {
@@ -1960,7 +2345,50 @@ object AetherCoreManager {
             openSingle(target, context, backup, exitKey, retryArguments = turbo ?: scan)
             return
         }
-        openSingle(target, context, turbo ?: scan ?: arguments, exitKey, retryArguments = scan?.takeIf { turbo != null })
+        openSingle(target, context, turbo ?: scan ?: networkArguments, exitKey, retryArguments = scan?.takeIf { turbo != null })
+    }
+
+    internal fun startupCandidates(commands: List<List<String>>, sni: String?): List<List<String>> =
+        commands.map { AetherNetworkMemory.withPanelSni(it, sni) }
+            .distinctBy(AetherRouteHistory::fingerprint)
+            .take(50)
+
+    private fun startupPolicyNetwork(context: Context): Network? {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
+        return manager.allNetworks.filter { network ->
+            val caps = manager.getNetworkCapabilities(network) ?: return@filter false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        }.singleOrNull()
+    }
+
+    private suspend fun startupManagedSni(target: Session, context: Context, guid: String, network: Network?): ManagedConnectionPolicy? {
+        val profile = MmkvManager.decodeServerConfig(guid) ?: return null
+        val group = profile.subscriptionId.orEmpty()
+        val previous = ManagedConnectionPolicy.read(group)
+        var policy = previous
+        if (network != null) {
+            val token = ProSubscriptionStore.tokenFor(group)
+            if (proGroupNumber(group) == 0 || token != null) {
+                try {
+                    val data = withTimeoutOrNull(2_500L) {
+                        ControlPanelRepository(context, network).syncConnectionPolicy(token, null)
+                    }
+                    if (session === target && ProSubscriptionStore.tokenFor(group) == token && data != null) {
+                        val current = ManagedConnectionPolicy.read(group)
+                        val received = ManagedConnectionPolicy.receive(data, current, System.currentTimeMillis()) ?: current
+                        policy = received
+                        if (received != null && received != current) received.save(group)
+                    }
+                    VpnDiagnosticJournal.record("aether_startup_policy outcome=${if (data != null) "received" else "unavailable"} revision=${policy?.revision}")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    VpnDiagnosticJournal.record("aether_startup_policy outcome=failed error=${error.javaClass.simpleName}")
+                }
+            }
+        }
+        return policy
     }
 
     internal fun freshScanArguments(arguments: List<String>, ipv6Only: Boolean): List<String> {
@@ -1971,7 +2399,7 @@ object AetherCoreManager {
             AetherProtocol.MIM -> "--mim-scan"
             else -> null
         }
-        return scan + listOf("--ip", AetherRouteRefresh.endpointScanFamily(ipv6Only).type, "--no-quick-reconnect") +
+        return scan + listOf("--ip", AetherRouteRefresh.endpointScanFamily(ipv6Only, valueAfter(arguments, "--ip")).type, "--no-quick-reconnect") +
             listOfNotNull(hopScan?.takeUnless { it in scan })
     }
 
@@ -1986,14 +2414,25 @@ object AetherCoreManager {
         target: Session, context: Context, arguments: List<String>, exitKey: String,
         retryArguments: List<String>? = null,
     ) {
+        target.winningArguments = arguments
+        target.activeSni = valueAfter(arguments, "--masque-sni")
+        if (protocolOf(arguments).overMasque) {
+            VpnDiagnosticJournal.record("aether_startup_sni_selected sni=${target.activeSni}")
+        }
         target.exactRoute = AetherRouteHistory.candidateOf(arguments)
         target.observedRoute = null
         val fastScan = retryArguments?.let(::StartupScan)
         target.fastScan = fastScan
         val process = try {
+            val command = target.backendPort?.let { withListener(arguments, listenerFlagOf(arguments), it) } ?: arguments
             startProcess(
-                context, arguments, markSession = true, keysDir = target.keysDir, exitKey = exitKey,
+                context, command, markSession = true, keysDir = target.keysDir, exitKey = exitKey,
                 fastConnect = target.fastConnect, sessionSkipInitialDataCheck = target.skipInitialDataCheck,
+                tcpReceiveBufferKiB = target.tcpReceiveBufferKiB,
+                tcpSendBufferKiB = target.tcpSendBufferKiB,
+                labOutrole = target.labOutrole,
+                labUnderlay = target.labUnderlay,
+                labSkipOuterMask = target.labSkipOuterMask,
             )
         } catch (e: IOException) {
             LogUtil.e(AppConfig.TAG, "AetherCore: failed to launch the core", e)
@@ -2008,12 +2447,20 @@ object AetherCoreManager {
         val timeout = fastScan?.let { scan ->
             lifecycle.schedule({
                 if (session === target && target.process === process && scan.needsFallback) {
-                    if (answersSocks(target.port)) scan.markReady()
+                    if (answersSocks(target.backendPort ?: target.port)) scan.markReady()
                     else if (scan.claimTimeout()) process.destroyForcibly()
                 }
             }, TURBO_STARTUP_SCAN_BUDGET_MS, TimeUnit.MILLISECONDS)
         }
         thread(name = "aether-core-output", isDaemon = true) { watch(target, process, arguments, exitKey, fastScan, timeout) }
+    }
+
+    private fun observedMasqueSni(arguments: List<String>, line: String): String? {
+        val names = valueAfter(arguments, "--masque-sni")?.split(',') ?: return null
+        if (names.size < 2) return null
+        val selected = line.substringAfter("the scan reached gateways only with the server name ", "")
+            .substringBefore("; switching to it")
+        return selected.takeIf { it in names }
     }
 
     private fun connectionCandidate(arguments: List<String>, line: String): AetherScanResult? {
@@ -2051,7 +2498,14 @@ object AetherCoreManager {
         try {
             process.inputStream.bufferedReader().forEachLine { line ->
                 relay(line, "aether")
-                connectionCandidate(arguments, line)?.let { target.observedRoute = it }
+                if (target.process === process) noteTunnelFailure(target, line)
+                observedMasqueSni(arguments, line)?.let { target.activeSni = it }
+                connectionCandidate(arguments, line)?.let {
+                    target.observedRoute = it
+                    if (target.activeSni?.contains(',') == true && line.contains("selected MASQUE gateway")) {
+                        target.activeSni = target.activeSni?.substringBefore(',')
+                    }
+                }
                 if (!target.wordSeen && isReadyWord(line)) target.wordSeen = true
                 if (isNoEchKeyWord(line)) target.noEchKey = true
                 // A core the app stopped, or one a new start replaced, is no longer the session's to end.
@@ -2080,7 +2534,7 @@ object AetherCoreManager {
             }
             return
         }
-        if (!release(target)) return
+        if (!releaseInitialRoute(target)) return
         reapOrphans(target.context)
         if (target.chainEnd != null) {
             LogUtil.e(AppConfig.TAG, "AetherCore: the core was ended with code $exitCode, Tor or Psiphon inside the tunnel had ended")
@@ -2091,6 +2545,10 @@ object AetherCoreManager {
     }
 
     @Synchronized
+    private fun releaseInitialRoute(target: Session): Boolean =
+        session === target && target.switchedRoute == null && !retainRelayAfterExit(target) && release(target)
+
+    @Synchronized
     private fun release(target: Session): Boolean {
         if (session !== target) return false
         // Set before the session goes and the exit is reported, which reads them: the warm-up wait reports the exit
@@ -2098,6 +2556,9 @@ object AetherCoreManager {
         stoppedForEchKey = target.noEchKey
         stoppedChainEnd = target.chainEnd
         session = null
+        target.startupJob.cancel()
+        target.router?.close()
+        target.switchProcesses.forEach { it.destroyForcibly() }
         return true
     }
 
@@ -2126,17 +2587,36 @@ object AetherCoreManager {
         val keysDir: File?,
         val fastConnect: Boolean?,
         val skipInitialDataCheck: Boolean,
+        val tcpReceiveBufferKiB: Int?,
+        val tcpSendBufferKiB: Int?,
+        val labOutrole: Boolean,
+        val labUnderlay: Network?,
+        val labSkipOuterMask: Boolean,
         val onExit: () -> Unit,
     ) {
+        val startupJob = kotlinx.coroutines.SupervisorJob()
+        val startupScope = CoroutineScope(Dispatchers.IO + startupJob)
         val startedAt = SystemClock.elapsedRealtime()
         var alternatives: List<List<String>> = emptyList()
         @Volatile var source = Source.NORMAL
         @Volatile var exactRoute: AetherScanResult? = null
         @Volatile var observedRoute: AetherScanResult? = null
         @Volatile var winningArguments: List<String>? = null
+        @Volatile var activeSni: String? = null
         @Volatile var race: AetherEndpointRace? = null
         @Volatile var fastScan: StartupScan? = null
         var process: Process? = null
+        var seamlessRoutes = false
+        var currentUplink: (() -> Network?)? = null
+        @Volatile var backendPort: Int? = null
+        @Volatile var router: AetherSessionRelay? = null
+        @Volatile var switchedRoute: LiveRoute? = null
+        @Volatile var routeReady = false
+        @Volatile var backendExited = false
+        var tunnelFailure: String? = null
+        var lastRouteFailureMs: Long? = null
+        var lastTunnelEndMs: Long? = null
+        val switchProcesses = ConcurrentHashMap.newKeySet<Process>()
 
         @Volatile
         var wordSeen: Boolean = !needsWord

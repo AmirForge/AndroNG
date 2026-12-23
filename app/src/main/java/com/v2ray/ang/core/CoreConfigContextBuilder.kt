@@ -33,7 +33,12 @@ object CoreConfigContextBuilder {
      * fallback of a group that is the profile stays, which its balancer names.
      */
     fun build(context: Context, guid: String, routingTargets: Boolean = true): CoreConfigContext? {
-        val config = MmkvManager.decodeServerConfig(guid)?.let(ManagedConnectionPolicy::effectiveProfile) ?: return null
+        val saved = MmkvManager.decodeServerConfig(guid)?.let(ManagedConnectionPolicy::effectiveProfile) ?: return null
+        if (DecoyCompatibility.blocksProfile(saved) ||
+            guid.startsWith(MmkvManager.SPOOF_POLICY_PREFIX) &&
+            DecoyCompatibility.cached() == DecoyCompatibility.Result.Unsupported
+        ) return null
+        val config = UploadPolicy.current?.resolve(guid, saved) ?: saved
 
         // CUSTOM: return immediately — CoreConfigManager handles this path on its own.
         if (config.configType == EConfigType.CUSTOM) {
@@ -166,7 +171,9 @@ object CoreConfigContextBuilder {
 
     private fun resolvePolicyGroupEntries(entry: ProfileEntry): List<ProfileEntry> {
         try {
-            val serverList = MmkvManager.decodeAllServerList()
+            val spoofPolicy = entry.guid.startsWith(MmkvManager.SPOOF_POLICY_PREFIX)
+            val serverList = if (spoofPolicy) MmkvManager.decodeServerList(entry.profile.subscriptionId)
+                else MmkvManager.decodeAllServerList()
             return serverList
                 .asSequence()
                 .mapNotNull { id -> MmkvManager.decodeServerConfig(id)?.let { ProfileEntry(id, it) } }
@@ -190,6 +197,7 @@ object CoreConfigContextBuilder {
                         }
                     }
                 }
+                .filter { !spoofPolicy || it.profile.isSpoofTlsProfile() }
                 .filter { it.profile.hasDialableServer() }
                 .filter { !it.profile.configType.isComplexType() }
                 .toList()

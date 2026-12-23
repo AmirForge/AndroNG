@@ -112,10 +112,11 @@ object SpeedtestManager {
                 it != PUBLIC_IP_URL && it != PUBLIC_IPV4_URL
         }
         val builtInLookup: suspend () -> RemoteEndpointInfo? = {
-            // The management endpoint can use a different exit than ordinary traffic.
-            withTimeoutOrNull(timeoutMs * 3L / 4) {
-                lookup(PUBLIC_IP_URL, false)?.takeIf { it.ipAddress != null }
-            } ?: lookup(PUBLIC_IPV4_URL, false)?.takeIf { it.ipAddress != null }
+            raceExitIpLookups(
+                workerHeadStartMs = minOf(2_000L, timeoutMs * 3L / 4L),
+                lookupWorker = { lookup(PUBLIC_IP_URL, false) },
+                lookupFallback = { lookup(PUBLIC_IPV4_URL, false) },
+            )?.first
         }
         if (customUrl == null) builtInLookup()
         else raceExitIpLookups(

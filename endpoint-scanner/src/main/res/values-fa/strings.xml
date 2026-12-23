@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">اسکنر AndroNG</string>
+    <string name="network">در حال تشخیص اپراتور…</string>
+    <string name="network_id">%1$s · AS%2$d</string>
+    <string name="operator_unknown">اپراتور نامشخص</string>
+    <string name="scan">اسکن</string>
+    <string name="running">در حال اسکن…</string>
+    <string name="sni_route_progress">اس‌ان‌آی %1$d از %2$d · %3$d از %4$d قبول شد · %5$d ارسال شد</string>
+    <string name="stop">توقف اسکن</string>
+    <string name="stopped">اسکن متوقف شد. نتایج ارسال‌شده در پنل ذخیره‌اند.</string>
+    <string name="network_changed">شبکه عوض شد. %1$d نتیجه ارسال شد.</string>
+    <string name="skipped_snis">%1$d از %2$d ارسال شد. %3$d اس‌ان‌آی هیچ مسیر موفقی نداشتند.</string>
+    <string name="vpn">وی‌پی‌ان را خاموش کن و دوباره امتحان کن.</string>
+    <string name="offline">دسترسی به شبکه یا پنل برقرار نشد.</string>
+    <string name="empty">تنظیمات اسکن هنوز در پنل ثبت نشده‌اند.</string>
+    <string name="sent">اسکن تمام شد. %1$d از %2$d نتیجه به پنل ارسال شد.</string>
+    <string name="partial">%1$d مسیر پیدا شد و %2$d مورد به پنل ارسال شد.</string>
+    <string name="no_routes">هیچ مسیری تست را پاس نکرد.</string>
+    <string name="notice">با شروع اسکن، مسیرهای تأییدشده و شناسهٔ اپراتور به پنل ارسال می‌شوند.</string>
+</resources>

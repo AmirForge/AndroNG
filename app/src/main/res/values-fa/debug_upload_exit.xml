@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="debug_highest_upload_run">Highest Upload</string>
+    <string name="debug_highest_upload_queued">تست پس‌زمینه در صف قرار گرفت</string>
+    <string name="debug_highest_upload_unavailable">تست آپلود قابل اجرا نیست</string>
+    <string name="debug_exit_nodes">اگزیت نودها (%1$d)</string>
+    <string name="debug_exit_auto">خودکار (Least Ping)</string>
+    <string name="debug_exit_tunnel">تانل</string>
+    <string name="debug_exit_active">فعال</string>
+    <string name="debug_exit_reconnect">برای استفاده از نود انتخاب‌شده، دوباره وصل شوید</string>
+    <string name="debug_exit_unavailable">نود انتخاب‌شده در دسترس نیست</string>
+    <string name="title_pref_highest_upload_auto">تست خودکار Highest Upload</string>
+    <string name="summary_pref_highest_upload_auto">تست سرعت آپلود در پس‌زمینه طبق زمان‌بندی پنل، با مصرف حجم اینترنت.</string>
+    <string name="decoy_compatibility_unsupported">NOT SUPPORTED</string>
+</resources>

@@ -6,6 +6,17 @@ import org.junit.jupiter.api.Test
 
 class LogcatEntryTest {
     @Test
+    fun labelsInstagramCoreTrafficWhileRedactingTheAddressAndUrl() {
+        val prefix = "08-31 04:32:41.187 I/GoLog (42): "
+        val line = prefix + "upstream https://scontent.cdninstagram.com/private?a=secret from 192.0.2.1"
+        assertEquals(prefix + "[destination=instagram_cdn] upstream [redacted] from [redacted]",
+            redactLogAddresses(line, annotateInstagram = true))
+        assertEquals(prefix + "upstream [redacted] from [redacted]", redactLogAddresses(line))
+        val unrelated = prefix + "target cdninstagram.com.example.org"
+        assertEquals(prefix + "target [redacted]", redactLogAddresses(unrelated, annotateInstagram = true))
+    }
+
+    @Test
     fun emptyLogProducesNoEntries() {
         assertTrue(createLogcatEntries(emptyList()).isEmpty())
     }

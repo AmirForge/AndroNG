@@ -282,7 +282,23 @@ object MmkvManager {
      * @param guid The server GUID.
      * @return The server configuration.
      */
+    internal const val SPOOF_POLICY_PREFIX = "_andro_spoof_policy:"
+
+    internal fun spoofPolicyProfile(groupId: String): ProfileItem = ProfileItem(
+        configType = com.v2ray.ang.enums.EConfigType.POLICYGROUP,
+        subscriptionId = groupId,
+        remarks = "بهترین انتخاب از این لیست",
+        policyGroupSubscriptionId = groupId,
+        policyGroupType = com.v2ray.ang.enums.BalancerStrategyType.LEAST_PING.policyGroupTypeValue,
+    )
+
     fun decodeServerConfig(guid: String): ProfileItem? {
+        if (guid.startsWith(SPOOF_POLICY_PREFIX)) {
+            val groupId = guid.removePrefix(SPOOF_POLICY_PREFIX)
+            return if (groupId.isNotBlank() && !groupId.startsWith(SPOOF_POLICY_PREFIX) &&
+                decodeServerList(groupId).any { !it.startsWith(SPOOF_POLICY_PREFIX) && decodeServerConfig(it)?.isSpoofTlsProfile() == true }
+            ) spoofPolicyProfile(groupId) else null
+        }
         if (guid.isBlank()) {
             return null
         }
@@ -1172,17 +1188,88 @@ object MmkvManager {
         return settingsStorage.encode(key, value)
     }
 
+    /** One-time upgrade reset restricted to preferences exposed by Settings. */
+    internal fun resetSettingsDefaultsForUpgrade(): Boolean = synchronized(settingsStorage) {
+        val marker = "settings_screen_defaults_reset_v1"
+        settingsStorage.lock()
+        try {
+            if (settingsStorage.decodeBool(marker, false)) return@synchronized true
+            val keys = arrayOf(
+                AppConfig.PREF_LOCAL_DNS_ENABLED,
+                AppConfig.PREF_FAKE_DNS_ENABLED,
+                AppConfig.PREF_APPEND_HTTP_PROXY,
+                AppConfig.PREF_VPN_DNS,
+                AppConfig.PREF_VPN_BYPASS_LAN,
+                AppConfig.PREF_VPN_INTERFACE_ADDRESS_CONFIG_INDEX,
+                AppConfig.PREF_VPN_MTU,
+                AppConfig.PREF_VPN_DOWNLOAD_LIMIT_MBPS,
+                AppConfig.PREF_VPN_UPLOAD_LIMIT_MBPS,
+                AppConfig.PREF_MUX_ENABLED,
+                com.v2ray.ang.core.InstagramDiagnostics.RELAY_CLOSE_OLD,
+                com.v2ray.ang.core.InstagramDiagnostics.AUTO_HEAL_TRIGGER,
+                com.v2ray.ang.core.InstagramDiagnostics.HEAL_LADDER,
+                AppConfig.PREF_AETHER_FAST_CONNECT,
+                AppConfig.PREF_AETHER_H2_INCREMENTAL_SEND,
+                AppConfig.PREF_AETHER_H2_RETAIN_PACKETS,
+                AppConfig.PREF_MUX_CONCURRENCY,
+                AppConfig.PREF_MUX_XUDP_CONCURRENCY,
+                AppConfig.PREF_MUX_XUDP_QUIC,
+                AppConfig.PREF_OBSERVATORY_LEAST_PING_INTERVAL,
+                AppConfig.PREF_OBSERVATORY_LEAST_LOAD_INTERVAL,
+                AppConfig.PREF_OBSERVATORY_LEAST_LOAD_METHOD,
+                AppConfig.PREF_OBSERVATORY_LEAST_LOAD_SAMPLING,
+                AppConfig.PREF_OBSERVATORY_LEAST_LOAD_TIMEOUT,
+                AppConfig.PREF_MODE,
+                AppConfig.PREF_ROOT_MODE_ENABLE,
+                AppConfig.PREF_ROOT_LAN_SHARING,
+                AppConfig.PREF_HEV_TUNNEL_LOGLEVEL,
+                AppConfig.PREF_HEV_TUNNEL_RW_TIMEOUT,
+                AppConfig.PREF_ENABLE_LOCAL_PROXY,
+                AppConfig.PREF_SOCKS_PORT,
+                AppConfig.PREF_DYNAMIC_SOCKS_PORT,
+                AppConfig.PREF_SOCKS_USERNAME,
+                AppConfig.PREF_SOCKS_PASSWORD,
+                AppConfig.PREF_SOCKS_ENABLE_UDP,
+                AppConfig.PREF_PROXY_SHARING,
+                AppConfig.PREF_SPEED_ENABLED,
+                AppConfig.PREF_CONFIRM_REMOVE,
+                AppConfig.PREF_DOUBLE_COLUMN_DISPLAY,
+                AppConfig.PREF_GROUP_ALL_DISPLAY,
+                AppConfig.PREF_DYNAMIC_COLOR,
+                AppConfig.PREF_IPV6_ENABLED,
+                AppConfig.PREF_PREFER_IPV6,
+                AppConfig.PREF_SNIFFING_ENABLED,
+                AppConfig.PREF_ROUTE_ONLY_ENABLED,
+                AppConfig.PREF_REMOTE_DNS,
+                AppConfig.PREF_DOMESTIC_DNS,
+                AppConfig.PREF_DNS_HOSTS,
+                AppConfig.PREF_LOGLEVEL,
+                AppConfig.PREF_OUTBOUND_DOMAIN_RESOLVE_METHOD,
+                AppConfig.PREF_IS_BOOTED,
+                AppConfig.PREF_DELAY_TEST_URL,
+                AppConfig.PREF_REAL_PING_CONCURRENCY,
+                AppConfig.PREF_IP_API_URL,
+                AppConfig.PREF_AETHER_LISTEN_PORT,
+                AppConfig.PREF_USE_HEV_TUNNEL,
+                HevTunnelPolicy.MODE,
+                "lab_auto_global",
+                "aether_endpoint_speed_test",
+            )
+            settingsStorage.removeValuesForKeys(keys)
+            settingsStorage.encode(marker, true)
+        } finally {
+            settingsStorage.unlock()
+        }
+    }
+
     internal fun migrateMuxDefaults(): Boolean = synchronized(settingsStorage) {
-        val migrationKey = "mux_defaults_8_4_reject_migrated"
+        val migrationKey = "mux_disabled_by_default_v1"
         settingsStorage.lock()
         try {
             if (settingsStorage.decodeBool(migrationKey, false)) {
                 return@synchronized true
             }
-            settingsStorage.encode(AppConfig.PREF_MUX_CONCURRENCY, "8") &&
-                settingsStorage.encode(AppConfig.PREF_MUX_XUDP_CONCURRENCY, AppConfig.DEFAULT_MUX_XUDP_CONCURRENCY) &&
-                settingsStorage.encode(AppConfig.PREF_MUX_XUDP_QUIC, "reject") &&
-                settingsStorage.encode(AppConfig.PREF_MUX_ENABLED, AppConfig.DEFAULT_MUX_ENABLED) &&
+            settingsStorage.encode(AppConfig.PREF_MUX_ENABLED, AppConfig.DEFAULT_MUX_ENABLED) &&
                 settingsStorage.encode(migrationKey, true)
         } finally {
             settingsStorage.unlock()

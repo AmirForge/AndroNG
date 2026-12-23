@@ -8,4 +8,5 @@ data class ConnectedProfile(
     val name: String,
     val groupId: String,
     val supportsRouteRefresh: Boolean,
+    val managedProWebSocket: Boolean = false,
 ) : Serializable

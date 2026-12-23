@@ -161,9 +161,33 @@ class AetherEndpointRaceTest {
             onExit = { fail("backup exited") },
             validate = { command, _ -> command.single() == "backup" },
             waitForPrimary = true,
-            onCandidateRejected = { index -> if (index == 0) primaryRejected.countDown() },
+            onCandidateRejected = { index, _ -> if (index == 0) primaryRejected.countDown() },
         )
         race.use {
+            it.start()
+            assertTrue(won.await(5, TimeUnit.SECONDS))
+            assertEquals(1, winner.get())
+        }
+    }
+
+    @Test
+    fun `a stalled primary does not block the backup past its grace period`() {
+        val won = CountDownLatch(1)
+        val winner = AtomicInteger(-1)
+        AetherEndpointRace(
+            listenPort = freePort(),
+            commands = listOf(listOf("primary"), listOf("backup")),
+            startProcess = { command, port ->
+                NativeServer(port, CountDownLatch(if (command.single() == "primary") 1 else 0), 0)
+            },
+            onOutput = {},
+            onFailure = { throw AssertionError(it) },
+            onWinner = { winner.set(it); won.countDown() },
+            onExit = { fail("backup exited") },
+            preferFirst = true,
+            waitForPrimary = true,
+            primaryGraceMs = 100L,
+        ).use {
             it.start()
             assertTrue(won.await(5, TimeUnit.SECONDS))
             assertEquals(1, winner.get())

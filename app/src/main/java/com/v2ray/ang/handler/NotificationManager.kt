@@ -37,7 +37,9 @@ object NotificationManager {
 
     private var lastQueryTime = 0L
     private var mBuilder: NotificationCompat.Builder? = null
-    private var speedNotificationJob: Job? = null
+    @Volatile private var speedNotificationJob: Job? = null
+
+    internal fun isSpeedNotificationRunning() = speedNotificationJob?.isActive == true
     private var mNotificationManager: NotificationManager? = null
     private var statusLine: String? = null
     private var lastContentText: String? = null
@@ -308,7 +310,6 @@ object NotificationManager {
         CoreServiceManager.queryAllOutboundTrafficStats().forEach { stat ->
             when {
                 // v2meda: the Aether core's tunnel, the traffic of the outbound that dials it a second time.
-                stat.tag == AppConfig.TAG_EXIT_NODE -> Unit
 
                 stat.tag == AppConfig.TAG_DIRECT -> {
                     when (stat.direction) {

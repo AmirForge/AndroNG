@@ -7,6 +7,9 @@ import androidx.compose.runtime.setValue
 import com.v2ray.ang.AppConfig.AETHER_ECH_DNS
 import com.v2ray.ang.AppConfig.AETHER_ECH_DOMAIN
 import com.v2ray.ang.AppConfig.AETHER_MASQUE_SNI
+import com.v2ray.ang.AppConfig.DEFAULT_AETHER_DOWNLOAD_TEST_CONNECTIONS
+import com.v2ray.ang.AppConfig.DEFAULT_AETHER_TCP_RECEIVE_BUFFER_KIB
+import com.v2ray.ang.AppConfig.DEFAULT_AETHER_TCP_SEND_BUFFER_KIB
 import com.v2ray.ang.AppConfig.DEFAULT_PORT
 import com.v2ray.ang.AppConfig.MASQUE_LOCAL_ADDRESS_V4
 import com.v2ray.ang.AppConfig.MASQUE_LOCAL_ADDRESS_V6
@@ -24,6 +27,7 @@ import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.AetherFingerprint
 import com.v2ray.ang.enums.AetherIpVersion
 import com.v2ray.ang.enums.AetherObfuscation
+import com.v2ray.ang.enums.AetherOpener
 import com.v2ray.ang.enums.AetherProtocol
 import com.v2ray.ang.enums.AetherPsiphon
 import com.v2ray.ang.enums.AetherPsiphonCdnSet
@@ -101,6 +105,7 @@ class ServerUiState(
     isFetchingCert: Boolean = false,
     aetherProtocol: String = AetherProtocol.WIREGUARD.type,
     aetherTransport: String = AetherTransport.HTTP3.type,
+    aetherOpener: String = AetherOpener.AUTO.type,
     aetherMasqueSni: String = AETHER_MASQUE_SNI,
     aetherUserMasqueSni: String = "",
     aetherUserMasqueSniRevision: String? = null,
@@ -117,6 +122,9 @@ class ServerUiState(
     aetherFragment: Boolean = false,
     aetherFragmentSize: String = "",
     aetherFragmentDelay: String = "",
+    aetherTcpReceiveBufferKiB: String = DEFAULT_AETHER_TCP_RECEIVE_BUFFER_KIB.toString(),
+    aetherTcpSendBufferKiB: String = DEFAULT_AETHER_TCP_SEND_BUFFER_KIB.toString(),
+    aetherDownloadConnections: String = DEFAULT_AETHER_DOWNLOAD_TEST_CONNECTIONS.toString(),
     aetherEch: Boolean = false,
     aetherEchDns: String = AETHER_ECH_DNS,
     aetherEchDomain: String = AETHER_ECH_DOMAIN,
@@ -203,6 +211,7 @@ class ServerUiState(
     var isFetchingCert by mutableStateOf(isFetchingCert)
     var aetherProtocol by mutableStateOf(aetherProtocol)
     var aetherTransport by mutableStateOf(aetherTransport)
+    var aetherOpener by mutableStateOf(aetherOpener)
     var aetherMasqueSni by mutableStateOf(aetherMasqueSni)
     var aetherUserMasqueSni by mutableStateOf(aetherUserMasqueSni)
     var aetherUserMasqueSniRevision by mutableStateOf(aetherUserMasqueSniRevision)
@@ -219,6 +228,9 @@ class ServerUiState(
     var aetherFragment by mutableStateOf(aetherFragment)
     var aetherFragmentSize by mutableStateOf(aetherFragmentSize)
     var aetherFragmentDelay by mutableStateOf(aetherFragmentDelay)
+    var aetherTcpReceiveBufferKiB by mutableStateOf(aetherTcpReceiveBufferKiB)
+    var aetherTcpSendBufferKiB by mutableStateOf(aetherTcpSendBufferKiB)
+    var aetherDownloadConnections by mutableStateOf(aetherDownloadConnections)
     var aetherEch by mutableStateOf(aetherEch)
     var aetherEchDns by mutableStateOf(aetherEchDns)
     var aetherEchDomain by mutableStateOf(aetherEchDomain)
@@ -430,6 +442,7 @@ class ServerUiState(
             pinnedCA256 = pinnedCA256,
             aetherProtocol = if (isAether) aetherProtocol else null,
             aetherTransport = if (isAether) aetherTransport else null,
+            aetherOpener = if (isAether) AetherOpener.fromString(aetherOpener).type else null,
             // Kept whatever the protocol, as the transport is.
             aetherMasqueSni = if (isAether) aetherMasqueSni.nullIfBlank() else null,
             aetherUserMasqueSni = aetherUserMasqueSni.trim().takeIf { isAether && it.isNotEmpty() },
@@ -450,6 +463,11 @@ class ServerUiState(
             aetherFragment = if (isAether) aetherFragment else null,
             aetherFragmentSize = if (isAether) aetherFragmentSize.nullIfBlank() else null,
             aetherFragmentDelay = if (isAether) aetherFragmentDelay.nullIfBlank() else null,
+            aetherTcpReceiveBufferKiB = if (isAether) {
+                aetherTcpReceiveBufferKiB.trim().toIntOrNull() ?: 0
+            } else null,
+            aetherTcpSendBufferKiB = if (isAether) aetherTcpSendBufferKiB.trim().toIntOrNull() ?: 0 else null,
+            aetherDownloadConnections = if (isAether) aetherDownloadConnections.trim().toIntOrNull() else null,
             aetherEch = if (isAether) aetherEch else null,
             // Kept while ECH is off as well, as the WARP keys page keeps its own.
             aetherEchDns = if (isAether) aetherEchDns.nullIfBlank() else null,
@@ -553,6 +571,7 @@ class ServerUiState(
                 // Normalized so the dropdowns always hold one of their own values, whatever was persisted.
                 aetherProtocol = AetherProtocol.fromString(initialConfig.aetherProtocol).type,
                 aetherTransport = AetherTransport.fromString(initialConfig.aetherTransport).type,
+                aetherOpener = AetherOpener.fromString(initialConfig.aetherOpener).type,
                 // Shown filled in, as the ECH settings are, so that what the core is told is in sight.
                 aetherMasqueSni = initialConfig.aetherMasqueSni.nullIfBlank() ?: AETHER_MASQUE_SNI,
                 aetherUserMasqueSni = initialConfig.aetherUserMasqueSni.orEmpty(),
@@ -570,6 +589,9 @@ class ServerUiState(
                 aetherFragment = initialConfig.aetherFragment ?: false,
                 aetherFragmentSize = initialConfig.aetherFragmentSize ?: "",
                 aetherFragmentDelay = initialConfig.aetherFragmentDelay ?: "",
+                aetherTcpReceiveBufferKiB = (initialConfig.aetherTcpReceiveBufferKiB ?: DEFAULT_AETHER_TCP_RECEIVE_BUFFER_KIB).toString(),
+                aetherTcpSendBufferKiB = (initialConfig.aetherTcpSendBufferKiB ?: DEFAULT_AETHER_TCP_SEND_BUFFER_KIB).toString(),
+                aetherDownloadConnections = (initialConfig.aetherDownloadConnections ?: DEFAULT_AETHER_DOWNLOAD_TEST_CONNECTIONS).toString(),
                 aetherEch = initialConfig.aetherEch == true,
                 // Shown filled in, so that what the core is told is in sight.
                 aetherEchDns = initialConfig.aetherEchDns.nullIfBlank() ?: AETHER_ECH_DNS,

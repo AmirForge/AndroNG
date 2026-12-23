@@ -51,8 +51,8 @@ class AetherFmtTest {
         val profile = requireNotNull(AetherFmt.parse(link)).copy(subscriptionId = AppConfig.PRO_SUBSCRIPTION_ID)
         val ready = ManagedSubscriptionUpdate.applyAetherDefaults(profile)
         assertEquals(true, ready.aetherFragment)
-        assertEquals("96-128", ready.aetherFragmentSize)
-        assertEquals("1-3", ready.aetherFragmentDelay)
+        assertEquals("128-192", ready.aetherFragmentSize)
+        assertEquals("1-2", ready.aetherFragmentDelay)
         assertEquals(AppConfig.AETHER_DEFAULT_FINAL_MASK, ready.finalMask)
 
         val disabled = requireNotNull(AetherFmt.parse("$link&fragment=0"))

@@ -1,0 +1,8 @@
+<resources>
+    <string name="converter_manual_select">Protokolu əl ilə seç</string>
+    <string name="converter_manual_title">Protokol seçin</string>
+    <string name="converter_manual_description">Bütün protokol variantlarından seçim edin. Konfiq və ya abunəlik seçildikdən sonra protokol hazırlanıb my star-a əlavə olunacaq.</string>
+    <string name="converter_loading_sources">Mənbələr yüklənir…</string>
+    <string name="converter_preparing">Seçilmiş protokol hazırlanır…</string>
+    <string name="converter_prepare_failed">Bu protokolu hazırlamaq mümkün olmadı. Bağlantını yoxlayıb yenidən cəhd edin.</string>
+</resources>

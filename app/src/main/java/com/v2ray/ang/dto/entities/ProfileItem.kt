@@ -103,6 +103,8 @@ data class ProfileItem(
 
     var aetherProtocol: String? = null,
     var aetherTransport: String? = null,
+    /** HTTP/3 flow opener; null keeps Aether's default (`auto`). */
+    var aetherOpener: String? = null,
 
     /**
      * The server name the MASQUE handshakes put in their ClientHello, the core's --masque-sni; null means
@@ -134,6 +136,9 @@ data class ProfileItem(
     var aetherSubscriptionDefaultsApplied: Boolean? = null,
     var aetherFragmentSize: String? = null,
     var aetherFragmentDelay: String? = null,
+    var aetherTcpReceiveBufferKiB: Int? = null,
+    var aetherTcpSendBufferKiB: Int? = null,
+    var aetherDownloadConnections: Int? = null,
 
     /** Whether the MASQUE handshake hides its server name with Encrypted Client Hello; null means it does not. */
     var aetherEch: Boolean? = null,
@@ -198,6 +203,7 @@ data class ProfileItem(
     /** The command line of this profile's core, written by hand in place of the one built from the settings; null follows the settings. */
     var aetherCommand: String? = null,
     var aetherEmbeddedOutrole: ProfileItem? = null,
+    var aetherEmbeddedExitNode: ProfileItem? = null,
 ) {
 
     companion object {
@@ -206,8 +212,8 @@ data class ProfileItem(
                 configType = configType,
                 finalMask = AppConfig.AETHER_DEFAULT_FINAL_MASK.takeIf { configType == EConfigType.AETHER },
                 aetherFragment = true.takeIf { configType == EConfigType.AETHER },
-                aetherFragmentSize = "96-128".takeIf { configType == EConfigType.AETHER },
-                aetherFragmentDelay = "1-3".takeIf { configType == EConfigType.AETHER },
+                aetherFragmentSize = AppConfig.AETHER_DEFAULT_FRAGMENT_SIZE.takeIf { configType == EConfigType.AETHER },
+                aetherFragmentDelay = AppConfig.AETHER_DEFAULT_FRAGMENT_DELAY.takeIf { configType == EConfigType.AETHER },
             )
 
         /**
@@ -274,6 +280,11 @@ data class ProfileItem(
         }
         return "${Utils.getIpv6Address(server)}:$serverPort"
     }
+
+    fun isSpoofTlsProfile(): Boolean =
+        configType == EConfigType.VLESS && security == "tls" &&
+            (network == "ws" || (network == "xhttp" && serverPort == "2096")) &&
+            dialMode?.trim()?.startsWith("Decoy222.", ignoreCase = true) == true
 
     fun isGeckoObfs(): Boolean =
         obfs.equals("gecko", ignoreCase = true)

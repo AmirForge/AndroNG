@@ -10,8 +10,33 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.*
 import java.io.IOException
+import java.net.SocketTimeoutException
 
 class ControlPanelDownloadTest {
+    @Test fun `Pro refresh retries a transient timeout once`() = runTest {
+        var attempts = 0
+        val result = ControlPanelRepository.retryProRefresh {
+            if (++attempts == 1) throw SocketTimeoutException()
+            "subscription"
+        }
+        assertEquals("subscription", result)
+        assertEquals(2, attempts)
+    }
+
+    @Test fun `Pro refresh does not retry invalid content and propagates a second timeout`() = runTest {
+        var attempts = 0
+        for (error in listOf(IOException("Invalid content"), SocketTimeoutException())) {
+            attempts = 0
+            try {
+                ControlPanelRepository.retryProRefresh { attempts++; throw error }
+                fail<Unit>("Refresh should fail")
+            } catch (failure: IOException) {
+                assertSame(error, failure)
+            }
+            assertEquals(if (error is SocketTimeoutException) 2 else 1, attempts)
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun `cancellation cancels HTTP call and late failure cannot revive it`() = runTest {
         val call = mock<Call>()

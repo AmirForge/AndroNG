@@ -87,6 +87,7 @@ class MainViewModelServersChangedTest {
 
         @Volatile
         var serverGuids = listOf("a", "b")
+        var aetherGuids = emptySet<String>()
 
         /** Whether the list of every group, its id empty, is shown too, as the setting has it. */
         @Volatile
@@ -173,7 +174,7 @@ class MainViewModelServersChangedTest {
             return serverGuids
         }
         override fun decodeServerConfig(guid: String): ProfileItem? =
-            ProfileItem.create(EConfigType.VLESS).apply {
+            ProfileItem.create(if (guid in aetherGuids) EConfigType.AETHER else EConfigType.VLESS).apply {
                 subscriptionId = SUB
                 remarks = guid
                 description = guid
@@ -279,6 +280,22 @@ class MainViewModelServersChangedTest {
         source.events.send(MainServiceEvent.ServersChanged)
 
         viewModel.awaitServers("a", "c", "d")
+    }
+
+    @Test
+    fun nonAetherProfilesStayAboveAetherProfilesAfterReloadAndDragging() = runBlocking {
+        val source = FakeSource().apply {
+            aetherGuids = setOf("a", "c")
+            serverGuids = listOf("a", "b", "c", "d")
+        }
+        val viewModel = MainViewModel(mock<Application>(), source)
+        viewModel.awaitServers("b", "d", "a", "c")
+        assertNull(viewModel.moveServer(SUB, "a", "b"))
+        assertTrue(source.moves.isEmpty())
+        viewModel.moveServer(SUB, "d", "b")?.join()
+        viewModel.awaitServers("d", "b", "a", "c")
+        viewModel.setupGroupTab(forceRefresh = true).join()
+        viewModel.awaitServers("d", "b", "a", "c")
     }
 
     @Test

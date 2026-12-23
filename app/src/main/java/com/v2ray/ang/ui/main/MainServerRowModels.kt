@@ -15,6 +15,7 @@ internal data class ServerRowUiModel(
     val typeDescription: String,
     val testDelayMillis: Long,
     val subscriptionBadge: String,
+    val previewSubscriptionName: String = "",
 )
 
 internal data class ServerGroupUiState(
@@ -26,6 +27,7 @@ internal fun buildServerRowUiModel(
     server: ServersCache,
     subscriptionRemarks: String,
     aetherProtocolLabel: (AetherProtocol) -> String = AetherProtocol::name,
+    previewSubscriptionName: String = "",
 ): ServerRowUiModel {
     val profile = server.profile
     return ServerRowUiModel(
@@ -36,7 +38,8 @@ internal fun buildServerRowUiModel(
             !profile.aetherWiwOuter.isNullOrBlank() || !profile.aetherWiwInner.isNullOrBlank(),
         typeDescription = serverProtocolDescription(profile, aetherProtocolLabel),
         testDelayMillis = server.testDelayMillis,
-        subscriptionBadge = subscriptionRemarks.firstOrNull()?.toString().orEmpty(),
+        subscriptionBadge = subscriptionRemarks.takeIf { previewSubscriptionName.isEmpty() }?.firstOrNull()?.toString().orEmpty(),
+        previewSubscriptionName = previewSubscriptionName,
     )
 }
 

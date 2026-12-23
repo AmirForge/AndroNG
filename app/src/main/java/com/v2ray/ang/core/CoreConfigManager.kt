@@ -33,7 +33,7 @@ object CoreConfigManager {
     /**
      * Build the runtime configuration for normal startup.
      */
-    fun getV2rayConfig(context: Context, guid: String): ConfigResult {
+    fun getV2rayConfig(context: Context, guid: String, outroleLab: Boolean = false, directAether: Boolean = false, managedExit: ProfileItem? = null): ConfigResult {
         try {
             val configContext = CoreConfigContextBuilder.build(context, guid)
                 ?: return ConfigResult(
@@ -55,12 +55,31 @@ object CoreConfigManager {
             unbuiltGroupFallback(v2rayConfig)?.let { return groupFallbackFailure(context, guid, it) }
             // v2meda: what the Aether core sends out leaves through Xray.
             val secondaryPort = AetherCoreManager.secondarySocksPort
-            val core = (dependency as? AetherDependency.Single)?.core?.let {
+            val core = (dependency as? AetherDependency.Single)?.core?.let { core ->
+                val it = when {
+                    managedExit != null -> core.copy(exit = core.exit.copy(node = null, nodeContent = null, hops = null, embeddedNode = managedExit))
+                    directAether -> core.copy(exit = core.exit.copy(node = null, embeddedNode = null, nodeContent = null))
+                    else -> core
+                }
                 if (lacksChainHop(it, v2rayConfig.outbounds)) return chainHopFailure(context, guid)
                 // The profile named as the exit-node is looked up once, so that the check and the outbound go by one answer.
                 val node = lookedUpOnce(CoreOutboundBuilder::toOutboundOfNode)
                 exitNodeProblem(it, v2rayConfig.outbounds, node)?.let { problem -> return exitNodeFailure(context, guid, it, problem) }
-                val routed = routeAetherThroughXray(v2rayConfig, it, secondaryPort, node) ?: return secondaryPortFailure(context, guid, secondaryPort)
+                val labEligible = outroleLab && !it.hasUpstream && it.exit.node == null && it.exit.embeddedNode == null && it.exit.hops == null &&
+                    v2rayConfig.outbounds.none { outbound -> outbound.tag == AppConfig.TAG_EXIT_NODE } &&
+                    (listOf(it.arguments) + it.alternatives).all { args ->
+                        AetherCoreManager.protocolOf(args) == com.v2ray.ang.enums.AetherProtocol.MASQUE &&
+                            AetherCoreManager.masqueTransportOf(args) == com.v2ray.ang.enums.AetherTransport.HTTP2
+                    }
+                val skipMask = labEligible && !it.exit.finalMask.isNullOrBlank() && OutroleLabOption.SKIP_OUTER_MASK.enabled()
+                val labCore = it.copy(
+                    exit = if (skipMask) it.exit.copy(finalMask = null) else it.exit,
+                    labOutrole = outroleLab,
+                    labDirectH2 = labEligible && OutroleLabOption.DIRECT_H2.enabled(),
+                    labSkipOuterMask = skipMask,
+                )
+                val routed = routeAetherThroughXray(v2rayConfig, labCore, secondaryPort, node)
+                    ?: return secondaryPortFailure(context, guid, secondaryPort)
                 // That outbound joins after the domains of the others were resolved; its own is resolved as theirs are.
                 resolveOutboundDomainsToHosts(v2rayConfig, v2rayConfig.getAllProxyOutbound().filter { outbound -> outbound.tag == AppConfig.TAG_EXIT_NODE })
                 // The key of the exit-node carries the content of that profile, so that a test tells it from a changed one.
@@ -83,7 +102,7 @@ object CoreConfigManager {
      * The core flow is reused, then non-essential sections are removed. A configuration that runs
      * on an Aether core has its SOCKS destination updated to the temporary test listener.
      */
-    fun getV2rayConfig4Speedtest(context: Context, guid: String): ConfigResult {
+    fun getV2rayConfig4Speedtest(context: Context, guid: String, exitOverride: AetherExit? = null): ConfigResult {
         try {
             // v2meda: the profiles routing rules send to are left out, which a test does not measure and whose chains
             // could lend the core under test an exit-node of theirs.
@@ -109,7 +128,13 @@ object CoreConfigManager {
 
             // The test's Aether core dials out through the test process's Xray exit,
             // see AetherCoreManager.exitConfiguration.
-            val core = (dependency as? AetherDependency.Single)?.core
+            val core = (dependency as? AetherDependency.Single)?.core?.let { original ->
+                val selected = MmkvManager.decodeServerConfig(guid)
+                val plan = selected?.let { ManagedExits.testPlan(context, guid, it) }
+                if (exitOverride != null) original.copy(exit = exitOverride) else if (plan == null) original else original.copy(exit = plan.nodes.firstOrNull()?.let {
+                    original.exit.copy(node = null, nodeContent = null, hops = null, embeddedNode = it.profile)
+                } ?: original.exit.copy(node = null, nodeContent = null, hops = null, embeddedNode = null))
+            }
             if (core != null && lacksChainHop(core, v2rayConfig.outbounds)) return chainHopFailure(context, guid)
             if (core != null) exitNodeProblem(core, v2rayConfig.outbounds)?.let { return exitNodeFailure(context, guid, core, it) }
             return toConfigResult(context, configContext, v2rayConfig, core)
@@ -1734,3 +1759,5 @@ object CoreConfigManager {
 
     //endregion
 }
+
+

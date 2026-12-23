@@ -1,0 +1,5 @@
+<resources>
+    <string name="hev_mode_auto">Automatic</string>
+    <string name="hev_mode_on">On</string>
+    <string name="hev_mode_off">Off</string>
+</resources>

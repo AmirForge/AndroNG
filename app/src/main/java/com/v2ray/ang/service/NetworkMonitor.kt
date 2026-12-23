@@ -36,6 +36,7 @@ class NetworkMonitor(
     private val onHandover: (NetworkMonitor) -> Unit,
     private val describe: () -> String,
     private val onRecovery: (NetworkMonitor) -> Unit = onHandover,
+    private val deferHandover: (NetworkMonitor) -> Boolean = { false },
 ) {
     private companion object {
         const val HANDOVER_DEBOUNCE_MS = 1000L
@@ -45,7 +46,13 @@ class NetworkMonitor(
     // thread, so the state below is read and written under this lock.
     private val lock = Any()
     private val upstream = UpstreamState<Network>()
-    val hasUpstream: Boolean get() = synchronized(lock) { registered && upstream.available }
+    val hasUpstream: Boolean get() = synchronized(lock) { registered && upstream.available && !blocked && !captive }
+    internal val currentUpstream: Network? get() = synchronized(lock) {
+        upstream.network.takeIf { registered && upstream.available && !blocked && !captive }
+    }
+    private var blocked = false
+    private var captive = false
+    private var link: Pair<String?, Set<android.net.LinkAddress>>? = null
     private var handoverJob: Job? = null
     private var registered = false
 
@@ -75,17 +82,45 @@ class NetworkMonitor(
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = synchronized(lock) {
             if (!registered) return@synchronized
+            if (network != upstream.network || !upstream.available) {
+                blocked = false
+                captive = false
+                link = null
+            }
             val arrival = upstream.onAvailable(network)
+            com.v2ray.ang.core.VpnDiagnosticJournal.record("network_available network=${network.networkHandle} arrival=$arrival")
             onUnderlyingNetworksChanged(arrayOf(network))
             if (arrival != UpstreamState.Arrival.NONE) scheduleHandover(network, recovery = arrival == UpstreamState.Arrival.RECOVERY)
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) = synchronized(lock) {
-            if (registered && upstream.available && upstream.network == network) onUnderlyingNetworksChanged(arrayOf(network))
+            if (!registered || !upstream.available || upstream.network != network) return@synchronized
+            val wasCaptive = captive
+            captive = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+            if (captive) handoverJob?.cancel()
+            else if (wasCaptive && !blocked) scheduleHandover(network)
+            onUnderlyingNetworksChanged(arrayOf(network))
+        }
+
+        override fun onBlockedStatusChanged(network: Network, isBlocked: Boolean) = synchronized(lock) {
+            if (!registered || !upstream.available || upstream.network != network || blocked == isBlocked) return@synchronized
+            blocked = isBlocked
+            if (blocked) handoverJob?.cancel() else if (!captive) scheduleHandover(network)
+            Unit
+        }
+
+        override fun onLinkPropertiesChanged(network: Network, properties: android.net.LinkProperties) = synchronized(lock) {
+            if (!registered || !upstream.available || upstream.network != network) return@synchronized
+            val before = link
+            val next = properties.interfaceName to properties.linkAddresses.toSet()
+            link = next
+            if (before != null && before != next && !blocked && !captive) scheduleHandover(network)
+            Unit
         }
 
         override fun onLost(network: Network) = synchronized(lock) {
             if (!registered || !upstream.onLost(network)) return@synchronized
+            com.v2ray.ang.core.VpnDiagnosticJournal.record("network_lost network=${network.networkHandle}")
             onUnderlyingNetworksChanged(null)
         }
     }
@@ -93,6 +128,7 @@ class NetworkMonitor(
     /** Uses this monitor's cancellation gate; offline recovery waits for the next onAvailable. */
     fun requestRecovery(): Boolean = synchronized(lock) {
         if (!registered) return@synchronized false
+        com.v2ray.ang.core.VpnDiagnosticJournal.record("network_recovery_requested available=${upstream.available}")
         if (upstream.requestRecovery()) scheduleHandover(upstream.network ?: return@synchronized false, recovery = true)
         true
     }
@@ -125,6 +161,9 @@ class NetworkMonitor(
             handoverJob = null
             handoverScope.coroutineContext.cancelChildren()
             upstream.clear()
+            link = null
+            blocked = false
+            captive = false
             if (!registered) return
             registered = false
         }
@@ -144,10 +183,13 @@ class NetworkMonitor(
             handoverJob = handoverScope.launch {
                 try {
                     delay(HANDOVER_DEBOUNCE_MS)
+                    if (currentUpstream != network) return@launch
                     // v2meda: cancelling ends the wait above, not a handover that has just come out of it. The handover
                     // goes on only once claimed under the gate, which unregister() closes first: an unregistered monitor
                     // claims nothing and calls nothing.
-                    gate.runClaimed({ claimHandover(this@NetworkMonitor) }) {
+                    gate.runClaimed({
+                        (recovery || !deferHandover(this@NetworkMonitor)) && claimHandover(this@NetworkMonitor)
+                    }) {
                         if (recovery) onRecovery(this@NetworkMonitor) else onHandover(this@NetworkMonitor)
                     }
                 } catch (e: CancellationException) {

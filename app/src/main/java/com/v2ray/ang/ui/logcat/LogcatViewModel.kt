@@ -6,6 +6,7 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.core.AetherRouteRefresh
+import com.v2ray.ang.core.VpnDiagnosticJournal
 import com.v2ray.ang.ui.base.BaseViewModel
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
@@ -33,20 +34,9 @@ class LogcatViewModel(application: Application) : BaseViewModel(application) {
     fun loadLogcat() {
         launchLoading {
             try {
-                val lst = LinkedHashSet<String>()
-                lst.add("logcat")
-                lst.add("-d")
-                lst.add("-v")
-                lst.add("time")
-                lst.add("-s")
-                lst.add("GoLog,${AppConfig.ANG_PACKAGE},AndroidRuntime,System.err")
-                if (BuildConfig.DEBUG) lst.add(AetherRouteRefresh.DIAGNOSTIC_LOG_TAG)
-                val process = Runtime.getRuntime().exec(lst.toTypedArray())
-                val allText = process.inputStream.bufferedReader().useLines { lines ->
-                    lines.map(::redactLogAddresses).toList().asReversed()
-                }
-
+                val allText = readLogcat()
                 logsetsAll.clear()
+                logsetsAll.addAll(VpnDiagnosticJournal.snapshot(app))
                 logsetsAll.addAll(allText)
                 applyFilter()
             } catch (e: IOException) {
@@ -61,6 +51,26 @@ class LogcatViewModel(application: Application) : BaseViewModel(application) {
         toast(R.string.toast_success)
     }
 
+    fun logsForSharing(): String {
+        if (!BuildConfig.DEBUG) return filteredLogs.value.joinToString("\n")
+        val lines = try {
+            readLogcat()
+        } catch (_: IOException) {
+            filteredLogs.value.filterNot { it.startsWith("I/${VpnDiagnosticJournal.TAG}:") }
+        }
+        return (VpnDiagnosticJournal.snapshot(app) + lines)
+            .joinToString("\n")
+    }
+
+    private fun readLogcat(): List<String> {
+        val command = mutableListOf("logcat", "-d", "-v", "time", "-s", "GoLog,${AppConfig.ANG_PACKAGE},AndroidRuntime,System.err,UploadLab")
+        if (BuildConfig.DEBUG) command.add(AetherRouteRefresh.DIAGNOSTIC_LOG_TAG)
+        val process = Runtime.getRuntime().exec(command.toTypedArray())
+        return process.inputStream.bufferedReader().useLines { lines ->
+            lines.map { redactLogAddresses(it, annotateInstagram = BuildConfig.DEBUG) }.toList().asReversed()
+        }
+    }
+
     fun clearLogcat() {
         try {
             val lst = LinkedHashSet<String>()
@@ -68,6 +78,7 @@ class LogcatViewModel(application: Application) : BaseViewModel(application) {
             lst.add("-c")
             val process = Runtime.getRuntime().exec(lst.toTypedArray())
             process.waitFor()
+            VpnDiagnosticJournal.clear()
 
             logsetsAll.clear()
             _filteredLogs.value = emptyList()

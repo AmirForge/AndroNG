@@ -26,6 +26,13 @@ internal fun converterProtocolName(profile: ProfileItem): String {
     } else ""
 }
 
+/** Stable identity for a protocol and carrier variant, independent of list order or localized display text. */
+internal fun converterVariantKey(profile: ProfileItem): String {
+    val protocol = AetherProtocol.fromString(profile.aetherProtocol)
+    val transport = if (protocol.overMasque) AetherTransport.fromString(profile.aetherTransport).type else "udp"
+    return "${protocol.type}:$transport"
+}
+
 data class DiagnosticOutRuleChoice(val guid: String, val remarks: String)
 
 internal fun diagnosticOutRule(

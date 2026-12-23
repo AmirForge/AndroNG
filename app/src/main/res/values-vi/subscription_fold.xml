@@ -1,0 +1,7 @@
+<resources>
+    <string name="fold_main">Chính</string>
+    <string name="fold_hamrah">Hamrah</string>
+    <string name="fold_irancell">Irancell</string>
+    <string name="fold_expand">Mở rộng</string>
+    <string name="fold_collapse">Thu gọn</string>
+</resources>

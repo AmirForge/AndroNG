@@ -5,7 +5,7 @@
     <string name="subscription_expired_header">Expired</string>
     <string name="legacy_mtu_parallel_hint">More parallel MTU tests can make the first connection faster, but may put pressure on the phone.</string>
     <string name="config_converter">Protocol Lab</string>
-    <string name="converter_description">Try each protocol in this lab to find the ones that work on your connection. Pick a successful protocol and a source to create a my star subscription.</string>
+    <string name="converter_description">Test protocols on this connection, then choose one that works—or select one manually—and add it to my star with a config or subscription.</string>
     <string name="converter_start">Start testing</string>
     <string name="converter_duration">The full check may take a few minutes.</string>
     <string name="converter_progress">Testing %1$d of %2$d</string>
@@ -23,4 +23,10 @@
     <string name="converter_passed">Connected</string>
     <string name="converter_failed">Unavailable</string>
     <string name="converter_queued">Waiting to test</string>
+    <string name="converter_manual_select">Choose protocol manually</string>
+    <string name="converter_manual_title">Choose a protocol</string>
+    <string name="converter_manual_description">Choose from all protocol variants. After you select a config or subscription, the selected protocol will be prepared and added to my star.</string>
+    <string name="converter_loading_sources">Loading sources…</string>
+    <string name="converter_preparing">Preparing selected protocol…</string>
+    <string name="converter_prepare_failed">Could not prepare this protocol. Check your connection and try again.</string>
 </resources>

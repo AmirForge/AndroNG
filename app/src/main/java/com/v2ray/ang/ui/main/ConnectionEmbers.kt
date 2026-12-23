@@ -26,6 +26,7 @@ import kotlin.random.Random
 private class Ember(random: Random) {
     private val bearing = random.nextFloat() * 2.4f - 1.2f
     val edge = Offset(sin(bearing), -cos(bearing))
+    val trackPosition = random.nextFloat()
     val drift = random.nextFloat() * 9f - 4.5f
     val rise = 15f + random.nextFloat() * 15f
     val radius = 1.6f + random.nextFloat() * 1.7f
@@ -38,7 +39,7 @@ private class Ember(random: Random) {
 private val EmberTints = listOf(Color(0xFFF59AC6), Color(0xFFFFBADE), Color(0xFFFFD2B9))
 
 @Composable
-internal fun ConnectionEmbers(centerFromRight: Dp, buttonRadius: Dp, modifier: Modifier) {
+internal fun ConnectionEmbers(centerFromRight: Dp, buttonRadius: Dp, modifier: Modifier, fullTrack: Boolean = false) {
     val embers = remember { mutableStateListOf<Ember>() }
     val starPath = remember {
         Path().apply {
@@ -71,7 +72,9 @@ internal fun ConnectionEmbers(centerFromRight: Dp, buttonRadius: Dp, modifier: M
         val buttonCenter = Offset(size.width - centerFromRight.toPx(), size.height / 2)
         for (ember in embers) {
             val age = ember.age.value
-            val emerge = buttonCenter + ember.edge * (buttonRadius.toPx() - 1.dp.toPx())
+            val emerge = if (fullTrack) Offset(
+                size.width * (.08f + .84f * ember.trackPosition), size.height * .25f,
+            ) else buttonCenter + ember.edge * (buttonRadius.toPx() - 1.dp.toPx())
             val x = emerge.x + (ember.drift * sin(age * 2.1f)).dp.toPx()
             val y = emerge.y - (ember.rise * age * (1.4f - 0.4f * age)).dp.toPx()
             val radius = (ember.radius * (1f - 0.42f * age)).dp.toPx()

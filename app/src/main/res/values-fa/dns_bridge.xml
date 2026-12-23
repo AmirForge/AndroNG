@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_bridge_warning">این گزینه فقط برای زمان قطعی کامل اینترنت یا محدودیت شدید شبکه است. در غیر این صورت آن را خاموش نگه دارید.</string>
+    <string name="dns_bridge_no_config">هیچ کانفیگ DNS در لیست موجود نیست.</string>
+    <string name="dns_bridge_load_failed">دریافت کانفیگ DNS ناموفق بود.</string>
+    <string name="dns_bridge_checking">در حال بررسی کانفیگ DNS...</string>
+    <string name="dns_bridge_resolver_count">ریزالورهای پنل: %1$d</string>
+    <string name="dns_bridge_cannot_connect">اتصال ناموفق</string>
+</resources>

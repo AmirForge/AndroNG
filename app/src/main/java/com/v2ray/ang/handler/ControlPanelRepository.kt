@@ -12,6 +12,7 @@ import android.graphics.BitmapFactory
 import android.util.AtomicFile
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.core.AetherCoreManager
+import com.v2ray.ang.core.AetherNetworkMemory
 import com.v2ray.ang.core.AetherExit
 import com.v2ray.ang.core.CoreOutboundBuilder
 import com.v2ray.ang.fmt.VlessFmt
@@ -26,9 +27,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.EOFException
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -63,6 +68,51 @@ internal class ControlPanelRepository(
     private val registration by lazy { AtomicFile(File(context.noBackupFilesDir, "control-panel-install")) }
 
     val configured: Boolean get() = origin != null
+
+    internal suspend fun exitRequest(body: JSONObject): String {
+        val url = origin?.resolve(ContentProof.EXITS) ?: throw IOException("Panel unavailable")
+        val request = Request.Builder().url(url).tag(String::class.java, body.toString())
+            .post("{}".toRequestBody(jsonType)).build()
+        val (status, data) = requestPayload(request, 4_194_304L, subscriptionClient)
+        if (status != 200) throw IOException("Exit policy unavailable")
+        return data
+    }
+
+    internal suspend fun refreshManagedExits() {
+        val network = directNetwork ?: com.v2ray.ang.core.AetherRouteRefresh.directNetwork(context) ?: return
+        com.v2ray.ang.core.ManagedExits.refresh(context, network)
+    }
+
+    suspend fun refreshEndpointSniDirectory(): Boolean {
+        val url = (origin ?: return false).newBuilder().addPathSegments("api/endpoint-defaults")
+            .addQueryParameter("directory", "1").build()
+        val (code, body) = requestPayload(Request.Builder().url(url).build(), 1024 * 1024, downloadClient)
+        if (code != 200) return false
+        val directory = JSONObject(body)
+        return AetherNetworkMemory.cacheSniDirectory(directory.getJSONArray("networks"), directory.optJSONArray("globalSnis"))
+    }
+
+    suspend fun refreshEndpointDefaults(asn: Long) {
+        if (directNetwork == null) return
+        val url = (origin ?: return).newBuilder().addPathSegments("api/endpoint-defaults")
+            .addQueryParameter("asn", asn.toString()).build()
+        val (status, body) = requestPayload(Request.Builder().url(url).build(), 8192, downloadClient)
+        if (status != 200) return
+        val payload = JSONObject(body)
+        if (payload.optLong("asn") != asn) return
+        AetherNetworkMemory.cachePanelSniDefaults(asn, payload.optStringOrNull("sni"), payload.optJSONArray("snis"))
+        AetherNetworkMemory.cachePanelRoutes(asn, payload.getJSONArray("routes"))
+    }
+
+    suspend fun reportEndpoint(route: JSONObject, token: String?) {
+        if (directNetwork == null) return
+        route.put("id", installationID()).put("event", UUID.randomUUID().toString())
+        if (token != null) route.put("token", token)
+        val url = (origin ?: return).newBuilder().addPathSegments("api/endpoint-report").build()
+        val request = Request.Builder().url(url).post(route.toString().toRequestBody(jsonType)).build()
+        val (status, _) = requestPayload(request, 2048, downloadClient)
+        if (status != 204) throw IOException("Endpoint report HTTP $status")
+    }
 
     fun registerInstallation() = synchronized(registrationLock) {
         val server = origin ?: return@synchronized
@@ -101,15 +151,31 @@ internal class ControlPanelRepository(
     }
 
     suspend fun loadPro(code: String? = null, token: String? = null): ProPayload =
-        loadProWithClient(code, token, subscriptionClient)
+        if (directNetwork == null) onSubscriptionNetwork { it.loadPro(code, token) }
+        else loadProWithClient(code, token, subscriptionClient)
 
-    suspend fun loadFreeDns(): List<String> {
+    data class PublishedDns(val links: List<String>, val resolvers: List<String>)
+
+    suspend fun loadFreeDns(): List<String> = loadPublishedDns().links
+
+    suspend fun loadPublishedDns(): PublishedDns {
+        if (directNetwork == null) return onSubscriptionNetwork { it.loadPublishedDns() }
         val server = origin ?: throw IOException("Control panel unavailable")
-        val url = server.resolve("/api/content") ?: throw IOException("Control panel unavailable")
-        val (status, body) = requestPayload(Request.Builder().url(url).build(), 1_600_000)
-        if (status != 200) throw IOException("DNS configuration unavailable")
-        return JSONObject(body).optStringOrNull("dnsFreeConfig").orEmpty().lineSequence()
+        val url = server.resolve(ContentProof.PATH) ?: throw IOException("Control panel unavailable")
+        val (status, body) = requestPayload(Request.Builder().url(url).build(), 4_000_000, subscriptionClient)
+        if (status != 200) {
+            com.v2ray.ang.util.LogUtil.w(com.v2ray.ang.AppConfig.TAG, "DNS Bridge panel response: HTTP " + status)
+            throw IOException("DNS configuration unavailable")
+        }
+        val data = JSONObject(body)
+        val links = data.optStringOrNull("dnsFreeConfig").orEmpty().lineSequence()
             .map(String::trim).filter(String::isNotEmpty).distinct().take(64).toList()
+        val text = data.optStringOrNull("dnsResolverText").orEmpty()
+        if (text.toByteArray(Charsets.UTF_8).size > 1024 * 1024) {
+            throw IOException("Resolver list exceeds size limit")
+        }
+        val resolvers = com.v2ray.ang.core.soar.SoarImport.resolvers(text)
+        return PublishedDns(links, resolvers)
     }
 
     suspend fun loadSubscriptionStatus(token: String): com.v2ray.ang.dto.entities.SubscriptionUsageInfo? {
@@ -121,6 +187,18 @@ internal class ControlPanelRepository(
         val data = JSONObject(payload)
         if (data.optBoolean("expired")) return com.v2ray.ang.dto.entities.SubscriptionUsageInfo(expire = 1L)
         return SubscriptionInfoParser.parse(data.optStringOrNull("usage"), null, null, null)
+    }
+
+    suspend fun decoyDailyQuota(token: String?, day: Long, bytes: Long?): JSONObject? {
+        if (directNetwork == null) return onSubscriptionNetwork { it.decoyDailyQuota(token, day, bytes) }
+        val body = JSONObject().put("id", installationID())
+        if (bytes != null) body.put("day", day).put("bytes", bytes)
+        if (token == null) return JSONObject(exitRequest(body.put("action", "decoyQuota")))
+        body.put("token", token)
+        val url = origin?.resolve("/api/decoy-quota") ?: return null
+        val request = Request.Builder().url(url).post(body.toString().toRequestBody(jsonType)).build()
+        val (status, payload) = requestPayload(request, 4096, subscriptionClient)
+        return if (status == 200) JSONObject(payload) else null
     }
 
     suspend fun syncConnectionPolicy(token: String?, receipt: JSONObject?): JSONObject? {
@@ -138,17 +216,37 @@ internal class ControlPanelRepository(
     private suspend fun loadProWithClient(code: String?, token: String?, requestClient: OkHttpClient): ProPayload {
         val server = origin ?: throw IOException("Control panel unavailable")
         val body = JSONObject().put("id", installationID())
+        body.put("exitApi", 1)
         if (code != null) body.put("code", code) else body.put("token", token)
         val url = server.resolve(if (code != null) "/api/pro/redeem" else "/api/pro/content")!!
         val request = Request.Builder().url(url).post(body.toString().toRequestBody(jsonType)).build()
-        val response = requestPayload(request, 600_000, requestClient)
+        val response = if (code != null) requestPayload(request, 900_000, requestClient)
+        else retryProRefresh { requestPayload(request, 900_000, requestClient) }
         val data = runCatching { JSONObject(response.second) }.getOrElse { throw IOException("Invalid panel response") }
         if (response.first !in 200..299) throw ProRequestException(data.optString("error"), data.optLong("retryAfter"))
         val content = data.optString("content").takeIf { it.isNotBlank() && it.length <= MAX_FREE_CONTENT }
             ?: throw IOException("Subscription unavailable")
+        val customArray = data.optJSONArray("customSubscriptions") ?: org.json.JSONArray()
+        if (customArray.length() > MAX_CUSTOM_SUBSCRIPTIONS) throw IOException("Subscription unavailable")
+        val customSubscriptions = buildList {
+            var total = 0
+            for (index in 0 until customArray.length()) {
+                val item = customArray.optJSONObject(index) ?: throw IOException("Subscription unavailable")
+                val id = item.optString("id")
+                val name = item.optString("name").trim()
+                val customContent = item.optString("content")
+                if (!id.matches(Regex("[A-Za-z0-9_-]{1,64}")) || name.isBlank() || name.length > 80 ||
+                    customContent.isBlank() || customContent.length > MAX_CUSTOM_CONTENT) {
+                    throw IOException("Subscription unavailable")
+                }
+                total += customContent.length
+                if (total > MAX_CUSTOM_TOTAL) throw IOException("Subscription unavailable")
+                add(ProCustomSubscription(id, name, customContent))
+            }
+        }
         val credential = data.optString("token").takeIf { it.isNotBlank() && it.length <= 512 }
             ?: throw IOException("Subscription unavailable")
-        return ProPayload(content, credential, data.optLong("retryAfter"))
+        return ProPayload(content, credential, data.optLong("retryAfter"), data.optJSONObject("connectionPolicy"), customSubscriptions)
     }
 
     suspend fun loadUsage(token: String): SubscriptionUsageReport {
@@ -223,8 +321,9 @@ internal class ControlPanelRepository(
     }
 
     suspend fun loadFreeConfigurationCancellable(): String? {
+        if (directNetwork == null) return onSubscriptionNetwork { it.loadFreeConfigurationCancellable() }
         val server = origin ?: return null
-        val payload = requestPayload(Request.Builder().url(server.resolve("/api/content")!!).build(), 1_600_000, downloadClient)
+        val payload = requestPayload(Request.Builder().url(server.resolve(ContentProof.PATH)!!).build(), 4_000_000, subscriptionClient)
         if (payload.first !in 200..299) throw IOException("Control panel unavailable")
         val content = JSONObject(payload.second).optStringOrNull("freeConfig")?.takeIf { it.isNotBlank() } ?: return null
         val pending = ArrayDeque<String>().apply { add(content) }
@@ -254,6 +353,42 @@ internal class ControlPanelRepository(
         return profiles.joinToString("\n").takeIf(String::isNotBlank)
     }
 
+    private suspend fun <T> onSubscriptionNetwork(block: suspend (ControlPanelRepository) -> T): T {
+        withSubscriptionNetwork(context) { network ->
+            Result.success(block(ControlPanelRepository(context, network)))
+        }?.let { return it.getOrThrow() }
+        throw IOException("Direct subscription network unavailable")
+    }
+
+    suspend fun subscriptionRefreshGeneration(): Long {
+        val url = origin?.resolve("/api/subscription-refresh") ?: return 0L
+        val (status, body) = requestPayload(Request.Builder().url(url).build(), 2048, downloadClient)
+        return if (status == 200) JSONObject(body).optLong("generation") else 0L
+    }
+
+    suspend fun loadGlobalSubscriptions(): List<ProCustomSubscription> {
+        if (directNetwork == null) return onSubscriptionNetwork { it.loadGlobalSubscriptions() }
+        val server = origin ?: throw IOException("Control panel unavailable")
+        val payload = requestPayload(Request.Builder().url(server.resolve(ContentProof.PATH)!!).build(), 4_000_000, subscriptionClient)
+        if (payload.first !in 200..299) throw IOException("Control panel unavailable")
+        val feeds = JSONObject(payload.second).optJSONArray("globalSubscriptions") ?: return emptyList()
+        if (feeds.length() > 4096) throw IOException("Invalid public subscriptions")
+        var total = 0
+        return buildList {
+            for (index in 0 until feeds.length()) {
+                val item = feeds.optJSONObject(index) ?: throw IOException("Invalid public subscription")
+                val id = item.optString("id")
+                val name = item.optString("name").trim()
+                val content = item.optString("content")
+                if (!id.matches(Regex("[A-Za-z0-9_-]{1,64}")) || name.isBlank() || name.length > 80 ||
+                    content.isBlank() || content.length > MAX_CUSTOM_CONTENT) throw IOException("Invalid public subscription")
+                total += content.length
+                if (total > MAX_CUSTOM_TOTAL) throw IOException("Public subscriptions too large")
+                add(ProCustomSubscription(id, name, content))
+            }
+        }
+    }
+
     fun loadFreeConfiguration(): String? {
         val server = origin ?: return null
         val content = loadPayload(server).optStringOrNull("freeConfig")
@@ -268,8 +403,8 @@ internal class ControlPanelRepository(
     }
 
     private fun loadPayload(server: HttpUrl): JSONObject {
-        val url = server.newBuilder().encodedPath("/api/content").build()
-        val data = fetch(url, 1_600_000) ?: throw IOException("Could not read control panel content")
+        val url = server.newBuilder().encodedPath(ContentProof.PATH).build()
+        val data = fetch(url, 4_000_000, proClient) ?: throw IOException("Could not read control panel content")
         return JSONObject(data.decodeToString())
     }
 
@@ -302,6 +437,18 @@ internal class ControlPanelRepository(
     internal companion object {
         private val registrationLock = Any()
         private const val MAX_FREE_CONTENT = 262_144
+        private const val MAX_CUSTOM_CONTENT = 262_144
+        private const val MAX_CUSTOM_TOTAL = 512 * 1024
+        private const val MAX_CUSTOM_SUBSCRIPTIONS = 16
+
+        internal suspend fun <T> retryProRefresh(request: suspend () -> T): T = try {
+            request()
+        } catch (error: IOException) {
+            if (error !is SocketException && error !is SocketTimeoutException && error !is EOFException &&
+                error !is UnknownHostException) throw error
+            kotlinx.coroutines.delay(350)
+            request()
+        }
 
         /** Resolves subscription sources in memory, keeping their URLs out of stored subscription records. */
         internal fun resolveFreeConfiguration(
@@ -337,6 +484,7 @@ internal class ControlPanelRepository(
         }
         val jsonType = "application/json; charset=utf-8".toMediaType()
         val client = OkHttpClient.Builder()
+            .addInterceptor(ContentProof)
             .followRedirects(false)
             .followSslRedirects(false)
             .callTimeout(8, TimeUnit.SECONDS)
@@ -348,5 +496,12 @@ internal class ControlPanelRepository(
     }
 }
 
-internal data class ProPayload(val content: String, val token: String, val retryAfter: Long)
+internal data class ProPayload(
+    val content: String,
+    val token: String,
+    val retryAfter: Long,
+    val connectionPolicy: JSONObject? = null,
+    val customSubscriptions: List<ProCustomSubscription> = emptyList(),
+)
+internal data class ProCustomSubscription(val id: String, val name: String, val content: String)
 internal class ProRequestException(val reason: String, val retryAfter: Long) : IOException("Subscription request failed")

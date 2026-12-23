@@ -17,6 +17,26 @@ class ManagedConnectionPolicyTest {
         ManagedConnectionPolicy("1.2", settings, testId = 2, settledTestId = 0, receivedAt = 123_000, result = "received")
 
     @Test
+    fun `Pro IP and dial mode only override eligible TLS over TCP profiles`() {
+        val local = ProfileItem.create(EConfigType.VLESS).copy(server = "origin.example", network = "ws",
+            host = "ws.example", path = "/ws", security = AppConfig.TLS, serverPort = "443")
+        val effective = policy(mapOf("configProTcpAddress" to "192.0.2.10", "configProTcpDialMode" to "oob.0"))
+            .proTcpProfile(local)
+        assertEquals("192.0.2.10", effective.server)
+        assertEquals("ws.example", effective.sni)
+        assertEquals("ws.example", effective.host)
+        assertEquals("443", effective.serverPort)
+        assertEquals("/ws", effective.path)
+        assertEquals("oob.0", effective.dialMode)
+        assertEquals("origin.example", local.server)
+        val udp = local.copy(network = "kcp")
+        assertEquals(udp, policy(mapOf("configProTcpAddress" to "192.0.2.10")).proTcpProfile(udp))
+        val reality = local.copy(network = "tcp", security = AppConfig.REALITY)
+        assertEquals(reality, policy(mapOf("configProTcpAddress" to "192.0.2.10", "configProTcpDialMode" to "oob.0"))
+            .proTcpProfile(reality))
+    }
+
+    @Test
     fun `automatic scan overrides do not change manual scan defaults`() {
         val policy = policy(mapOf(
             "downloadKb" to "250", "autoDownloadKb" to "350", "autoEndpointCount" to "4",
@@ -126,6 +146,26 @@ class ManagedConnectionPolicyTest {
         val effective = policy.schedule(local)
         assertEquals(AetherRouteRefresh(15, 123_000, ipv6Only = true), effective)
         assertFalse(local.enabled)
+    }
+
+    @Test
+    fun `user can disable and change the interval until a new panel revision is published`() {
+        val local = AetherRouteRefresh(60, 10_000, ipv6Only = true)
+        val initial = policy(mapOf("autoRefresh" to "true", "intervalMinutes" to "120"))
+        val schedule = requireNotNull(initial.managedRouteRefreshSchedule())
+        val disabled = AetherRouteRefresh(30, 0)
+        val edited = schedule.withChoice(initial.revision, disabled).applyTo(local)
+        assertFalse(edited.enabled)
+        assertEquals(30, edited.intervalMinutes)
+        assertTrue(edited.ipv6Only)
+        assertEquals(edited, schedule.withChoice(initial.revision, disabled).applyTo(local))
+        val republished = initial.copy(revision = "2.2")
+        val reset = requireNotNull(republished.managedRouteRefreshSchedule())
+            .withChoice(initial.revision, disabled).applyTo(local)
+        assertTrue(reset.enabled)
+        assertEquals(120, reset.intervalMinutes)
+        assertEquals(45, requireNotNull(republished.managedRouteRefreshSchedule())
+            .withChoice(republished.revision, AetherRouteRefresh(45, 50_000)).applyTo(local).intervalMinutes)
     }
 
     @Test

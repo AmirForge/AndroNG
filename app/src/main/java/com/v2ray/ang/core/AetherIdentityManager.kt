@@ -114,17 +114,12 @@ object AetherIdentityManager {
             val files = filesOf(kind)
             if (withContext(Dispatchers.IO) { isComplete(directory, files) }) return@withLock true
             val settings = AetherKeysSettings(kind = kind)
-            AetherCoreManager.runUntil(
-                context = context,
-                arguments = AetherCoreManager.withInfoLines(AetherKeys.runArguments(settings)),
-                exit = settings.exit,
-                source = "aether-scheduled-keys",
-                timeoutMs = RENEW_TIMEOUT_MS,
-                onOutput = {},
-                match = { line -> line.takeIf(::isRegistered) },
-                keysDir = directory,
-            )
-            withContext(Dispatchers.IO) { isComplete(directory, files) }
+            val arguments = AetherKeys.runArguments(settings)
+            for (exit in ManagedExits.registrationExits() ?: listOf(AetherExit.PLAIN)) {
+                register(context, arguments, exit, directory, onOutput = {})
+                if (withContext(Dispatchers.IO) { isComplete(directory, files) }) return@withLock true
+            }
+            false
         }
 
     private fun renewalDir(context: Context): File = File(context.filesDir, RENEWAL_DIR)
@@ -147,7 +142,8 @@ object AetherIdentityManager {
      * [AetherKeys], and puts them in place of the keys in use once all of them are there. Until then
      * the keys in use stay where they are, untouched, so a failure, a cancellation or the app being
      * killed leaves them in use; the keys of another kind are never touched. The core dials out
-     * through the exit-node [exit]. Returns the new keys, or null when the keys in use stay.
+     * through the managed registration exits or the configured manual route. Returns the new keys,
+     * or null when the keys in use stay.
      */
     suspend fun renew(
         context: Context,
@@ -160,19 +156,21 @@ object AetherIdentityManager {
         val renewalDir = renewalDir(context)
         val files = filesOf(kind)
         withContext(Dispatchers.IO) { settle(context) }
-        val standardRegistration = exit.node.isNullOrBlank() &&
+        val standardRegistration = exit.node.isNullOrBlank() && exit.embeddedNode == null &&
             (exit.finalMask.isNullOrBlank() || exit.finalMask == AppConfig.AETHER_DEFAULT_FINAL_MASK)
-        val primaryExit = if (standardRegistration) exit.copy(finalMask = null) else exit
-        val registered = renew(workDir, renewalDir, files) {
-            register(context, arguments, primaryExit, renewalDir, onOutput)
+        val exits = ManagedExits.registrationExits() ?: if (standardRegistration) {
+            listOf(exit.copy(finalMask = null), exit.copy(finalMask = AppConfig.AETHER_DEFAULT_FINAL_MASK))
+        } else listOf(exit)
+        var registered = false
+        for (registrationExit in exits) {
+            if (renew(workDir, renewalDir, files) {
+                    register(context, arguments, registrationExit, renewalDir, onOutput)
+                }) {
+                registered = true
+                break
+            }
         }
-        if (!registered) {
-            if (!standardRegistration) return@withLock null
-            val fallbackExit = exit.copy(finalMask = AppConfig.AETHER_DEFAULT_FINAL_MASK)
-            if (!renew(workDir, renewalDir, files) {
-                    register(context, arguments, fallbackExit, renewalDir, onOutput)
-                }) return@withLock null
-        }
+        if (!registered) return@withLock null
         withContext(Dispatchers.IO) {
             if (!settle(context)) {
                 LogUtil.w(AppConfig.TAG, "AetherIdentity: the new keys are ready but not all in place yet; the next core start moves the rest")

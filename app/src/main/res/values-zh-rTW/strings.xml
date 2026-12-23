@@ -927,4 +927,10 @@
     <string name="home_setup_choose">選擇設定檔</string>
     <string name="aether_sni_scan_failed">SNI 掃描未能驗證可用的連線</string>
     <string name="aether_sni_passing">可用的 SNI：%1$s</string>
+    <string name="social_lab_share_routes">將連線結果分享至面板（ASN、路線、耗時及使用的 Pro 訂閱）</string>
+    <string name="title_pref_relay_close_old">清理舊路線連線</string>
+    <string name="title_pref_auto_heal_trigger">監測 Instagram 和 YouTube</string>
+    <string name="title_pref_heal_ladder">自動修復 VPN 路線</string>
+    <string name="aether_lab_opener">HTTP/3 連線啟動方式</string>
+    <string name="aether_opener_help">選擇 HTTP/3 握手前傳送的 UDP 封包；自動模式保留 Aether 的預設行為。</string>
 </resources>

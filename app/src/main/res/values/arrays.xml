@@ -240,6 +240,18 @@
         <item>mim</item>
         <item>wg-over-masque</item>
     </string-array>
+    <string-array name="aether_opener_entries" translatable="false">
+        <item>Auto (STUN + QUIC v2 if available)</item>
+        <item>STUN</item>
+        <item>QUIC v2</item>
+        <item>Off</item>
+    </string-array>
+    <string-array name="aether_opener_values" translatable="false">
+        <item>auto</item>
+        <item>stun</item>
+        <item>quic-v2</item>
+        <item>off</item>
+    </string-array>
     <string-array name="aether_fingerprint_entries" translatable="false">
         <item>Chrome</item>
         <item>Chrome 120</item>
@@ -390,10 +402,26 @@
     <!-- The dialModes the dialMode fields offer, by name, and at the same index the dialMode a pick puts in the field,
          as Xray reads it: as it is written. -->
     <string-array name="dial_mode_preset_names" translatable="false">
-        <item>oob</item>
+        <item>OOB · first TCP write</item>
+        <item>OOB · first 3 writes</item>
+        <item>OOB · IPv4 only</item>
+        <item>OOB · IPv6 only</item>
+        <item>TTL · first TCP write</item>
+        <item>TTL · IPv4 only</item>
+        <item>TTL · IPv6 only</item>
+        <item>OOB + TTL · first write</item>
+        <item>SNI Spoof (Decoy222, TCP)</item>
     </string-array>
     <string-array name="dial_mode_preset_values" translatable="false">
         <item>oob.0</item>
+        <item>oob.0,0,0</item>
+        <item>oob4.0</item>
+        <item>oob6.0</item>
+        <item>ttl.1</item>
+        <item>ttl4.1</item>
+        <item>ttl6.1</item>
+        <item>oob.0;ttl.1</item>
+        <item>Decoy222.auto.chatgpt.com</item>
     </string-array>
 
     <string-array name="aether_scan_network_entries" translatable="false">

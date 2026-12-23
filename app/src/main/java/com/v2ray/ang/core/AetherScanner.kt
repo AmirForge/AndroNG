@@ -1,6 +1,5 @@
 package com.v2ray.ang.core
 
-import com.v2ray.ang.AppConfig
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -39,6 +38,7 @@ data class AetherScanResult(
     val masqueSni: String? = null,
     val masqueSniRevision: String? = null,
     val sharedMasqueSni: Boolean = false,
+    val verifiedSniAsn: Long? = null,
 )
 
 object AetherScanner {
@@ -115,28 +115,64 @@ object AetherScanner {
         profile: ProfileItem,
         onOutput: (String) -> Unit = {},
         onCandidates: (List<String>) -> Unit = {},
-        timeoutMs: Long = SCAN_TIMEOUT_MS,
+        timeoutMs: Long = if (AetherProtocol.fromString(profile.aetherProtocol) == AetherProtocol.WIREGUARD)
+            AetherRouteRefresh.WIREGUARD_SCAN_SECONDS * 1000L else SCAN_TIMEOUT_MS,
         keysDir: File? = null,
         candidateLimit: Int = endpointCount(profile),
         excluded: Set<String> = emptySet(),
         emptyScanLimit: Int? = null,
         ipv6Only: Boolean = AetherRouteRefresh.read().ipv6Only,
+        allowDirectFallback: Boolean = true,
+        requireManagedExit: Boolean = false,
     ): AetherScanResult? {
         val scanProfile = AetherRouteRefresh.forEndpointScan(profile, ipv6Only)
         val partial = java.util.concurrent.atomic.AtomicReference<List<String>>(emptyList())
-        return withTimeoutOrNull(timeoutMs) {
-            val discover: suspend (Int?) -> AetherScanResult? = { exitPort ->
-                collectTransportCandidates(scanProfile, onOutput, { candidates ->
-                    partial.set(candidates.toList())
-                    onCandidates(candidates)
-                }, timeoutMs, candidateLimit, excluded, emptyScanLimit) { next, output, timeout ->
-                    scanOnce(context, next, output, timeout, exitPort, keysDir)
+        val plan = ManagedExits.plan(context, profile)
+        if (requireManagedExit && plan?.nodes.isNullOrEmpty()) return null
+        val exit = if (plan == null) AetherExit.of(profile) else AetherExit.PLAIN
+        val hasExitNode = exit.node != null || exit.embeddedNode != null
+        val tryFreedom = allowDirectFallback && hasExitNode
+        val startedAt = System.nanoTime()
+        fun remaining(): Long = timeoutMs - java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+
+        suspend fun attempt(route: AetherExit, budget: Long): AetherScanResult? {
+            if (budget <= 0L) return null
+            return withTimeoutOrNull(budget) {
+                val discover: suspend (Int?) -> AetherScanResult? = { exitPort ->
+                    collectTransportCandidates(scanProfile, onOutput, { candidates ->
+                        partial.set(candidates.toList())
+                        onCandidates(candidates)
+                    }, budget, candidateLimit, excluded, emptyScanLimit) { next, output, timeout ->
+                        scanOnce(context, next, output, timeout, exitPort, keysDir)
+                    }
+                }
+                if (keysDir != null && route.node == null && route.embeddedNode == null) discover(null) else {
+                    AetherCoreManager.withProbeExit(context, route, "aether-scan") { discover(it) }
+                }
+            } ?: partial.get().firstOrNull()?.let(::decode)?.copy(candidates = partial.get())
+        }
+
+        if (plan != null && plan.nodes.isNotEmpty()) {
+            val routes = plan.nodes.map { AetherExit(embeddedNode = it.profile) } +
+                if (allowDirectFallback) listOf(AetherExit.PLAIN) else emptyList()
+            for ((index, route) in routes.withIndex()) {
+                partial.set(emptyList())
+                val budget = if (index < plan.nodes.size) minOf(10_000L, remaining()) else remaining()
+                if (budget <= 0) break
+                try {
+                    attempt(route, budget)?.let { return it }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    onOutput("Aether exit unavailable")
                 }
             }
-            if (keysDir != null) discover(null) else {
-                AetherCoreManager.withProbeExit(context, AetherExit.of(profile), "aether-scan") { discover(it) }
-            }
-        } ?: partial.get().firstOrNull()?.let(::decode)?.copy(candidates = partial.get())
+            return null
+        }
+        val result = attempt(exit, if (tryFreedom) (timeoutMs / 2).coerceAtLeast(1L) else timeoutMs)
+        if (result != null || !tryFreedom) return result
+        onOutput("Aether: exit node scan returned no endpoint; retrying with Freedom")
+        return attempt(AetherExit.PLAIN, remaining())
     }
 
     /** Reference templates all use one direct exit. Holding it once lets the native scans overlap. */
@@ -147,17 +183,17 @@ object AetherScanner {
     ) {
         if (profiles.isEmpty()) return
         coroutineScope {
+            val diagnostic = profiles.all {
+                it.subscriptionId == com.v2ray.ang.ui.main.AETHER_DIAGNOSTIC_GROUP
+            }
+            val budget = if (diagnostic || profiles.any { it.aetherScanMode == "ironclad" }) {
+                DIAGNOSTIC_SCAN_TIMEOUT_MS
+            } else 10_000L
             val results = kotlinx.coroutines.channels.Channel<Pair<Int, AetherScanResult?>>(profiles.size)
             val reported = mutableSetOf<Int>()
             val partial = profiles.map { java.util.concurrent.atomic.AtomicReference<List<String>>(emptyList()) }
             launch {
                 try {
-                    val diagnostic = profiles.all {
-                        it.subscriptionId == com.v2ray.ang.ui.main.AETHER_DIAGNOSTIC_GROUP
-                    }
-                    val budget = if (diagnostic || profiles.any { it.aetherScanMode == "ironclad" }) {
-                        DIAGNOSTIC_SCAN_TIMEOUT_MS
-                    } else 10_000L
                     withTimeoutOrNull(budget) {
                         AetherCoreManager.withProbeExit(context, AetherExit.of(profiles.first()), "aether-reference-scan") { port ->
                             coroutineScope {
@@ -184,12 +220,15 @@ object AetherScanner {
                     results.close()
                 }
             }
-            for ((index, result) in results) onResult(index, result)
+            for ((index, result) in results) {
+                onResult(index, result)
+            }
         }
     }
 
     internal fun scanTransports(profile: ProfileItem): List<AetherTransport> {
         if (!AetherProtocol.fromString(profile.aetherProtocol).overMasque) return listOf(AetherTransport.HTTP3)
+        if (profile.aetherTransport == AetherTransport.HTTP3.type) return listOf(AetherTransport.HTTP3)
         return when (AetherScanNetwork.fromString(profile.aetherScanNetwork)) {
             AetherScanNetwork.TCP -> listOf(AetherTransport.HTTP2)
             AetherScanNetwork.UDP -> listOf(AetherTransport.HTTP3)
@@ -371,10 +410,8 @@ object AetherScanner {
                                         line.contains("tunnel ended") || line.contains("rescanning")
                                     }
                                     if (!ready) return@withLocalTestProcess null
-                                    val delay = AetherDelayTester.cancellableRequestDelay(
-                                        port, AppConfig.DELAY_TEST_URL_CLOUDFLARE, deadline, firstSuccess = true,
-                                    )
-                                    (route to (System.nanoTime() - start)).takeIf { delay > 0 }
+                                    AetherEndpointSpeedTest.candidateHealth(port, RANK_TEST_TIMEOUT_MS)
+                                        ?.let { route to (System.nanoTime() - start) }
                                 }
                             }
                         }
@@ -465,3 +502,5 @@ object AetherScanner {
         return AetherEndpoint.of(text.substring(0, separator), text.substring(separator + 1))
     }
 }
+
+

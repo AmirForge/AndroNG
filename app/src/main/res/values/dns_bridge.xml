@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_bridge_title" translatable="false">DNS Bridge</string>
+    <string name="dns_bridge_warning">Use this option only during a complete internet shutdown or severe network restrictions. Otherwise, keep it disabled.</string>
+    <string name="dns_bridge_no_config">No DNS configuration available.</string>
+    <string name="dns_bridge_load_failed">Could not load DNS configurations.</string>
+    <string name="dns_bridge_checking">Checking DNS configurations...</string>
+    <string name="dns_bridge_resolver_count">Panel resolvers: %1$d</string>
+    <string name="dns_bridge_cannot_connect">Can\'t connect</string>
+</resources>

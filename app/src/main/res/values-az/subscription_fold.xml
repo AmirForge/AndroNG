@@ -1,0 +1,7 @@
+<resources>
+    <string name="fold_main">Əsas</string>
+    <string name="fold_hamrah">Hamrah</string>
+    <string name="fold_irancell">Irancell</string>
+    <string name="fold_expand">Genişləndir</string>
+    <string name="fold_collapse">Yığ</string>
+</resources>

@@ -55,6 +55,7 @@ interface AetherEditorSource {
     fun radarBudgetMs(profile: ProfileItem, verified: Boolean): Long =
         java.util.concurrent.TimeUnit.SECONDS.toMillis(AetherSpeedSettings.radarTimeoutSeconds(verified))
     suspend fun scanFromRadar(profile: ProfileItem, verified: Boolean, ipv6Only: Boolean, budgetMs: Long): AetherScanResult? = null
+    suspend fun scanProActivation(profile: ProfileItem, ipv6Only: Boolean, budgetMs: Long): AetherScanResult? = null
     suspend fun scanVerifiedFromRadar(profile: ProfileItem, verified: Boolean, ipv6Only: Boolean, budgetMs: Long): AetherScanResult? = null
     suspend fun scanFromLightning(profile: ProfileItem): AetherScanResult? = null
     suspend fun scanForHomeSetup(profile: ProfileItem): List<AetherScanResult> = emptyList()
@@ -133,22 +134,26 @@ class AetherEditorRepository(private val context: Context) : AetherEditorSource 
         AetherRouteRefresh.scanEditorMasqueSni(context, profile, names)
 
     override suspend fun scanFromRadar(profile: ProfileItem, verified: Boolean, ipv6Only: Boolean, budgetMs: Long): AetherScanResult? =
-        AetherRouteRefresh.scanForProfileAction(context, profile, verified, ipv6Only, radarBudgetMs = budgetMs)
+        AetherRouteRefresh.scanForProfileAction(context, profile, verified, ipv6Only, radarBudgetMs = budgetMs, allowUnverified = false)
+
+    override suspend fun scanProActivation(profile: ProfileItem, ipv6Only: Boolean, budgetMs: Long): AetherScanResult? =
+        AetherRouteRefresh.scanForProfileAction(context, profile, false, ipv6Only,
+            radarBudgetMs = budgetMs, allowUnverified = false, managedExitOnly = true)
 
     override suspend fun scanVerifiedFromRadar(profile: ProfileItem, verified: Boolean, ipv6Only: Boolean, budgetMs: Long): AetherScanResult? {
         val network = AetherRouteRefresh.directNetwork(context) ?: throw java.io.IOException("No direct network for panel scan")
         val route = AetherRouteRefresh.scanForProfileAction(
-            context, profile, verified, ipv6Only, radarBudgetMs = budgetMs, panelScan = true,
+            context, profile, verified, ipv6Only, radarBudgetMs = budgetMs, allowUnverified = false, panelScan = true,
         )
         if (AetherRouteRefresh.directNetwork(context) != network) throw java.io.IOException("Network changed during panel scan")
         return route
     }
 
     override suspend fun scanFromLightning(profile: ProfileItem): AetherScanResult? =
-        AetherRouteRefresh.scanForProfileAction(context, profile, rebuild = true, quickLightning = true)
+        AetherRouteRefresh.scanForProfileAction(context, profile, rebuild = true, quickLightning = true, allowUnverified = false)
 
     override suspend fun scanForHomeSetup(profile: ProfileItem): List<AetherScanResult> {
-        val speed = AetherSpeedSettings.quickScanDefaults.forQuickScan(30)
+        val speed = AetherSpeedSettings.quickScanDefaults.forQuickScan(30).forRouteHealth()
         return AetherRouteRefresh.testProfile(context, profile, speed,
             targetCount = AetherRouteRefresh.REFRESH_CANDIDATES, useProfileKeys = true,
             trigger = "home-setup", fallbackPing = false, requireFullDownload = true, allowScanFallback = true)

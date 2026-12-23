@@ -74,6 +74,8 @@ fun MainBottomBar(
     onAction: (MainAction) -> Unit,
     modifier: Modifier = Modifier,
     canConnect: Boolean = true,
+    dnsProgress: Boolean = false,
+    pingEnabled: Boolean = true,
 ) {
     val textLayoutDirection = LocalLayoutDirection.current
     val checking = isRunning && !scanningList && (
@@ -117,9 +119,9 @@ fun MainBottomBar(
                         .background(Brush.horizontalGradient(listOf(colors.surfaceContainerHighest, colors.primaryContainer)))
                         .border(0.75.dp, colors.primary.copy(alpha = 0.58f), trackShape)
                         .semantics { contentDescription = displayText }
-                        .clickable(onClickLabel = stringResource(R.string.connection_test_pending)) {
-                            onAction(MainAction.TestCurrentServer)
-                        }
+                        .then(if (dnsProgress || !pingEnabled) Modifier else Modifier.clickable(
+                            onClickLabel = stringResource(R.string.connection_test_pending),
+                        ) { onAction(MainAction.TestCurrentServer) })
                 )
                 CompositionLocalProvider(LocalLayoutDirection provides textLayoutDirection) {
                     Box(
@@ -174,6 +176,7 @@ fun MainBottomBar(
                         centerFromRight = knobInset + KNOB_SIZE / 2,
                         buttonRadius = KNOB_SIZE / 2,
                         modifier = Modifier.matchParentSize(),
+                        fullTrack = dnsProgress,
                     )
                 }
                 val enabled = isRunning || canConnect

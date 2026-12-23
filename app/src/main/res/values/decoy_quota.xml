@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="decoy_daily_usage">All · Daily usage %1$s / %2$s GB</string>
+    <string name="decoy_daily_reached">Daily limit reached</string>
+</resources>

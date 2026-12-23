@@ -1,6 +1,8 @@
 package com.v2ray.ang.handler
 
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.enums.NetworkType
 import org.json.JSONObject
 import java.io.IOException
 
@@ -33,13 +35,20 @@ internal object ProSubscriptionStore : ProSubscriptionState {
         val saved = groups(read())
         val code = token.substringBefore('.')
         val ids = saved.keys().asSequence().toList()
-        return ids.firstOrNull { saved.optString(it).substringBefore('.') == code }
+        return ids.firstOrNull { isProParentGroup(it) && saved.optString(it).substringBefore('.') == code }
             ?: proGroupId((ids.maxOfOrNull(::proGroupNumber) ?: 0) + 1)
     }
 
     @Synchronized override fun activateGroup(groupId: String, token: String) {
         val state = read()
         val entries = groups(state).put(groupId, token)
+        state.remove("token")
+        save(state.put("groups", entries))
+    }
+    @Synchronized fun removeGroup(groupId: String) {
+        val state = read()
+        val entries = groups(state)
+        entries.remove(groupId)
         state.remove("token")
         save(state.put("groups", entries))
     }
@@ -58,11 +67,37 @@ internal object ProSubscriptionStore : ProSubscriptionState {
 }
 
 internal fun proGroupNumber(id: String): Int = when {
+    '~' in id -> proGroupNumber(id.substringBefore('~'))
     id == AppConfig.PRO_SUBSCRIPTION_ID -> 1
     id.startsWith("${AppConfig.PRO_SUBSCRIPTION_ID}_") ->
         id.substringAfterLast('_').toIntOrNull()?.takeIf { it > 1 } ?: 0
     else -> 0
 }
+
+internal fun isProParentGroup(id: String): Boolean = '~' !in id && proGroupNumber(id) > 0
+
+internal fun proCustomGroupId(parentId: String, customId: String): String = "$parentId~$customId"
+
+internal fun proCustomIdForGroup(groupId: String): String? = groupId.substringAfter('~', "")
+    .takeIf { it.isNotBlank() && it.matches(Regex("[A-Za-z0-9_-]{1,64}")) }
+
+private const val PUBLIC_GLOBAL_MARKER = "~public~"
+internal fun publicGlobalGroupId(feedId: String): String = "${AppConfig.ANDROMEDA_SUBSCRIPTION_ID}$PUBLIC_GLOBAL_MARKER$feedId"
+internal fun publicGlobalIdForGroup(groupId: String): String? = groupId
+    .takeIf { it.startsWith("${AppConfig.ANDROMEDA_SUBSCRIPTION_ID}$PUBLIC_GLOBAL_MARKER") }
+    ?.substringAfter(PUBLIC_GLOBAL_MARKER)
+    ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) }
+
+internal fun proParentGroupId(groupId: String): String = groupId.substringBefore('~')
+
+internal fun ProfileItem.isManagedProWebSocket(): Boolean =
+    proGroupNumber(subscriptionId) > 0 && security == AppConfig.TLS &&
+        (network == NetworkType.WS.type || (network == NetworkType.XHTTP.type && serverPort == "2096"))
+
+internal fun ProfileItem.isManagedTlsRestricted(): Boolean =
+    isManagedProWebSocket() ||
+        ((subscriptionId == AppConfig.ANDROMEDA_SUBSCRIPTION_ID || publicGlobalIdForGroup(subscriptionId) != null) &&
+            security == AppConfig.TLS && network == NetworkType.XHTTP.type && serverPort == "2096")
 
 private fun proGroupId(number: Int): String =
     if (number == 1) AppConfig.PRO_SUBSCRIPTION_ID else "${AppConfig.PRO_SUBSCRIPTION_ID}_$number"

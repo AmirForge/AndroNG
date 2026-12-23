@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">AndroNG Scanner</string>
+    <string name="network">Detecting operator…</string>
+    <string name="network_id">%1$s · AS%2$d</string>
+    <string name="operator_unknown">Unknown operator</string>
+    <string name="scan">Scan</string>
+    <string name="running">Scanning…</string>
+    <string name="sni_route_progress">SNI %1$d of %2$d · %3$d of %4$d passed · %5$d sent</string>
+    <string name="stop">Stop scan</string>
+    <string name="stopped">Scan stopped. Sent results are saved in the panel.</string>
+    <string name="network_changed">Network changed. %1$d results were sent.</string>
+    <string name="skipped_snis">Sent %1$d of %2$d. %3$d SNI names returned no passing routes.</string>
+    <string name="vpn">Turn off the VPN and try again.</string>
+    <string name="offline">The network or panel could not be reached.</string>
+    <string name="empty">The panel has no scan settings yet.</string>
+    <string name="sent">Scan complete. %1$d of %2$d results sent.</string>
+    <string name="partial">Found %1$d routes. Sent %2$d to the panel.</string>
+    <string name="no_routes">No routes passed the scan.</string>
+    <string name="notice">Scanning sends verified routes and your operator ASN to the panel.</string>
+</resources>

@@ -23,6 +23,7 @@ import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SubscriptionUpdater
+import com.v2ray.ang.handler.publicGlobalIdForGroup
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
@@ -33,6 +34,20 @@ import java.io.Serializable
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+
+internal fun orderMainSubscriptions(subscriptions: List<SubscriptionCache>, star: String?): List<SubscriptionCache> =
+    subscriptions.sortedBy { item ->
+        val publicId = com.v2ray.ang.handler.publicGlobalIdForGroup(item.guid)
+        when {
+            item.guid == AppConfig.DEFAULT_SUBSCRIPTION_ID -> 0
+            item.guid.isEmpty() -> 1
+            item.guid == AppConfig.ANDROMEDA_SUBSCRIPTION_ID -> 2
+            publicId == "shared-decoy222" -> 3
+            publicId != null -> 4
+            item.guid == star || item.subscription.remarks == "my star" -> 6
+            else -> 5
+        }
+    }
 
 class MainRepository(
     private val app: AngApplication
@@ -159,7 +174,7 @@ class MainRepository(
                 AppConfig.MSG_MEASURE_CONFIG_CANCEL -> MainServiceEvent.MeasureConfigCancelled(requestId)
                 AppConfig.MSG_SERVERS_CHANGED -> MainServiceEvent.ServersChanged
                 AppConfig.MSG_MANAGED_RADAR_RESULT -> safeIntent.getStringExtra("content")
-                    ?.lineSequence()?.filter(String::isNotBlank)?.toList()?.let { MainServiceEvent.ManagedRadarResult(it) }
+                    ?.lineSequence()?.filter(String::isNotBlank)?.toList()?.let { MainServiceEvent.ManagedRadarResult(it, requestId) }
 
                 else -> null
             }
@@ -201,13 +216,29 @@ class MainRepository(
 
     override fun getSelectServer(): String? = MmkvManager.getSelectServer()
 
-    override fun setSelectServer(guid: String) = MmkvManager.setSelectServer(guid)
+    override fun setSelectServer(guid: String) {
+        saveAutoSelectCard(guid, null)
+        MmkvManager.setSelectServer(guid)
+    }
+
+    override fun saveAutoSelectCard(winner: String, card: String?) {
+        MmkvManager.encodeSettings("active_auto_select_card", card?.let { "$winner|$it" })
+    }
+
+    override fun autoSelectCard(winner: String): String? =
+        MmkvManager.decodeSettingsString("active_auto_select_card")
+            ?.takeIf { it.substringBefore('|') == winner }
+            ?.substringAfter('|')
+            ?.takeIf { it.startsWith("_andro_all_preview:") }
 
     override fun getAetherRouteRefresh(): com.v2ray.ang.core.AetherRouteRefresh =
         com.v2ray.ang.core.AetherRouteRefresh.read()
 
     override fun getManagedRouteRefreshSchedule(group: String): com.v2ray.ang.core.ManagedRouteRefreshSchedule? =
-        com.v2ray.ang.core.ManagedConnectionPolicy.read(group)?.managedRouteRefreshSchedule()
+        com.v2ray.ang.core.AetherRouteRefresh.groupSchedule(group)
+
+    override fun saveGroupRouteRefresh(group: String, revision: String, value: com.v2ray.ang.core.AetherRouteRefresh): Boolean =
+        com.v2ray.ang.core.AetherRouteRefresh.writeChoice(group, revision, value)
 
     override fun saveAetherRouteRefresh(value: com.v2ray.ang.core.AetherRouteRefresh): Boolean =
         com.v2ray.ang.core.AetherRouteRefresh.write(value)
@@ -261,11 +292,9 @@ class MainRepository(
         false
     }
 
-    override fun getDoubleColumnDisplay(): Boolean =
-        MmkvManager.decodeSettingsBool(AppConfig.PREF_DOUBLE_COLUMN_DISPLAY, false)
+    override fun getDoubleColumnDisplay(): Boolean = false
 
-    override fun isGroupAllDisplayEnabled(): Boolean =
-        MmkvManager.decodeSettingsBool(AppConfig.PREF_GROUP_ALL_DISPLAY)
+    override fun isGroupAllDisplayEnabled(): Boolean = false
 
     override fun getString(resId: Int): String = localizedContext.getString(resId)
 
@@ -284,9 +313,13 @@ class MainRepository(
                 }
             )
         }
-        val star = converterSubscriptionId()
-        result += MmkvManager.decodeSubscriptions().sortedBy { it.guid == star || it.subscription.remarks == "my star" }
-        return result
+        val subscriptions = MmkvManager.decodeSubscriptions()
+        val hasFreeParent = subscriptions.any { it.guid == AppConfig.ANDROMEDA_SUBSCRIPTION_ID }
+        result += subscriptions.filter {
+            (hasFreeParent || publicGlobalIdForGroup(it.guid) == null) &&
+                !MmkvManager.decodeSettingsBool(pendingProEndpointsKey(it.guid))
+        }
+        return orderMainSubscriptions(result, converterSubscriptionId())
     }
 
     override fun getSubscriptionItem(id: String): SubscriptionItem? =
@@ -302,7 +335,9 @@ class MainRepository(
     override fun decodeServerConfig(guid: String): ProfileItem? =
         MmkvManager.decodeServerConfig(guid)
 
-    override fun readServerGroup(groupId: String) = MmkvManager.readServerGroup(groupId)
+    override fun readServerGroup(groupId: String) = MmkvManager.readServerGroup(groupId).filter {
+        !MmkvManager.decodeSettingsBool(pendingProEndpointsKey(it.profile.subscriptionId))
+    }
 
     override fun decodeAffiliationInfo(guid: String): ServerAffiliationInfo? =
         MmkvManager.decodeServerAffiliationInfo(guid)
@@ -357,6 +392,16 @@ class MainRepository(
         ),
     )
 
+    override fun ensureProSubscription(groupId: String, remarks: String): String? = MmkvManager.tryEncodeSubscription(
+        groupId,
+        (MmkvManager.decodeSubscription(groupId) ?: SubscriptionItem()).copy(
+            remarks = remarks.trim().ifBlank { "Andromeda ${com.v2ray.ang.handler.proGroupNumber(groupId)}" },
+            url = "",
+            autoUpdate = true,
+            updateInterval = com.v2ray.ang.handler.SubscriptionUpdater.UPDATE_INTERVAL_MINUTES,
+        ),
+    )
+
     override fun rollbackProImport(groupId: String, previousGuids: Set<String>, removeGroup: Boolean): Boolean =
         if (removeGroup) MmkvManager.tryRemoveSubscription(groupId)
         else MmkvManager.finalizeManagedImport(groupId, previousGuids, commit = false)
@@ -369,7 +414,7 @@ class MainRepository(
 
     override fun ensureFreeSubscription(): String? = MmkvManager.tryEncodeSubscription(
         AppConfig.ANDROMEDA_SUBSCRIPTION_ID,
-        SubscriptionItem(remarks = app.getString(R.string.andromeda_subscription_name), url = "", autoUpdate = true,
+        SubscriptionItem(remarks = "free", url = "", autoUpdate = true,
             updateInterval = com.v2ray.ang.handler.SubscriptionUpdater.UPDATE_INTERVAL_MINUTES),
     )
 
@@ -381,6 +426,9 @@ class MainRepository(
 
     override fun updateConfigViaSub(subscriptionCache: SubscriptionCache): SubscriptionUpdateResult =
         AngConfigManager.updateConfigViaSub(subscriptionCache)
+
+    override fun updateConfigViaSubDirect(subscriptionCache: SubscriptionCache, network: android.net.Network): SubscriptionUpdateResult =
+        AngConfigManager.updateConfigViaSub(subscriptionCache, network)
 
     override fun shareNonCustomConfigsToClipboard(guids: List<String>): Int =
         AngConfigManager.shareNonCustomConfigsToClipboard(app, guids)

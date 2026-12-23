@@ -1,0 +1,7 @@
+<resources>
+    <string name="fold_main">Главная</string>
+    <string name="fold_hamrah">Hamrah</string>
+    <string name="fold_irancell">Irancell</string>
+    <string name="fold_expand">Развернуть</string>
+    <string name="fold_collapse">Свернуть</string>
+</resources>

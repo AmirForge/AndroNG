@@ -83,6 +83,11 @@ data class SoarStore(
     val settingsProfiles: List<SoarSettingsProfile> = emptyList(),
 )
 
+internal fun SoarStore.bridgeProfile(engine: DnsTunnelEngine): SoarProfile? {
+    val candidates = profiles.filter { it.engine == engine && it.valid() }
+    return candidates.firstOrNull { it.id == selectedId } ?: candidates.singleOrNull()
+}
+
 enum class SoarStartDecision { Start, Reuse, Stop }
 
 /** Daemon-side dispatch only; UI-process state is never used as proof of a live engine. */
@@ -126,7 +131,6 @@ object SoarImport {
     /** Numeric addresses only. No hostname resolution, URL fetching or CIDR expansion on import. */
     fun resolvers(text: String): List<String> {
         val lines = text.lineSequence().map { it.substringBefore('#').trim() }.filter { it.isNotEmpty() }.toList()
-        require(lines.size <= 8192)
         return lines.map { line ->
             val host: String
             val port: Int

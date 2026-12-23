@@ -9,6 +9,7 @@ import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.dto.V2rayConfig
 import com.v2ray.ang.dto.V2rayConfig.OutboundBean
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -20,11 +21,15 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import libv2ray.CoreCallbackHandler
 import com.v2ray.ang.util.LogUtil
+import com.v2ray.ang.util.HttpUtil
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.Response
@@ -41,7 +46,7 @@ import kotlin.random.Random
 internal object AetherEndpointSpeedTest {
     data class InstagramCheck(val attempts: Int, val deadlineMs: Long, val reelUrl: String? = null)
     private const val ORIGIN = "https://speed.cloudflare.com"
-    private const val INSTAGRAM_ASSET = "https://static.cdninstagram.com/rsrc.php/yr/r/rzWiSjZRxk5.webp"
+    internal const val INSTAGRAM_ASSET = "https://static.cdninstagram.com/rsrc.php/yr/r/rzWiSjZRxk5.webp"
     private const val INSTAGRAM_TIMEOUT_MS = 1_800L
     private const val INSTAGRAM_MAX_BYTES = 16_384L
     private const val REEL_SAMPLE_BYTES = 131_072L
@@ -51,7 +56,7 @@ internal object AetherEndpointSpeedTest {
     internal fun testUrl(operation: String, bytes: Long = 0): String = when (operation) {
         "download" -> "$ORIGIN/__down?bytes=$bytes"
         "upload" -> "$ORIGIN/__up?bytes=$bytes"
-        else -> AppConfig.DELAY_TEST_URL_CLOUDFLARE
+        else -> AppConfig.YOUTUBE_REACHABILITY_URL
     }
 
     private val http = OkHttpClient.Builder()
@@ -70,10 +75,102 @@ internal object AetherEndpointSpeedTest {
         @Volatile var httpStatus: Int? = null
     }
 
-    suspend fun confirmDownload(port: Int, sizeKb: Int): Boolean {
-        val settings = AetherSpeedSettings(downloadKb = sizeKb.toLong(), uploadKb = 0)
-        val sample = measure(port, settings, ping = false, connectionStarted = System.nanoTime())
-        return sample.downloadedBytes == settings.downloadBytes && sample.downloadMbps != null
+    private suspend fun reachabilityDelay(client: OkHttpClient, url: String, timeoutMs: Long): Long? {
+        val started = System.nanoTime()
+        return withTimeoutOrNull(timeoutMs) {
+            client.newCall(Request.Builder().url(url).header("Cache-Control", "no-store").build())
+                .read { response ->
+                    if (HttpUtil.acceptsReachabilityResponse(url, response)) {
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started).coerceAtLeast(1L)
+                    } else null
+                }
+        }
+    }
+
+    private suspend fun routeHealth(client: OkHttpClient, timeoutMs: Long): Long? = coroutineScope {
+        val youtube = async { reachabilityDelay(client, AppConfig.YOUTUBE_REACHABILITY_URL, timeoutMs) }
+        val instagram = async { reachabilityDelay(client, AppConfig.INSTAGRAM_REACHABILITY_URL, timeoutMs) }
+        val youtubeMs = youtube.await()
+        val instagramMs = instagram.await()
+        LogUtil.i(AppConfig.TAG, "Aether route health: youtube_204_ms=$youtubeMs instagram_icon_ms=$instagramMs")
+        if (youtubeMs != null && instagramMs != null) maxOf(youtubeMs, instagramMs) else null
+    }
+
+    internal suspend fun candidateHealth(port: Int, timeoutMs: Long): Long? {
+        val client = http.newBuilder()
+            .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(AppConfig.LOOPBACK, port))).build()
+        return reachabilityDelay(client, AppConfig.DELAY_TEST_URL, timeoutMs)
+    }
+
+    internal suspend fun candidateHealth(context: Context, port: Int, outrole: OutboundBean?): Long? {
+        if (outrole == null) return candidateHealth(port, 2_500L)
+        val configuration = outroleConfiguration(outrole, port, keepOutroleMask = true) ?: return null
+        return AetherCoreManager.withProbeExit(context, AetherExit.PLAIN, "live-route-health", configuration) {
+            candidateHealth(it, 2_500L)
+        }
+    }
+
+    internal suspend fun measureSwitchedRouteDelay(
+        context: Context, port: Int, outrole: OutboundBean?, urls: List<String>, timeoutMs: Int, report: (String) -> Unit,
+        onRequestsFinished: () -> Unit = {},
+        strict: Boolean = false,
+    ): Long {
+        suspend fun measure(proxyPort: Int): Long {
+            val client = http.newBuilder()
+                // A reused socket may still belong to the previously selected relay backend.
+                .connectionPool(okhttp3.ConnectionPool(0, 1, TimeUnit.SECONDS))
+                .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(AppConfig.LOOPBACK, proxyPort)))
+                .followRedirects(!strict)
+                .callTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .build()
+            val measureRequest: suspend (String) -> Long = request@{ raw ->
+                val probe = urls.indexOf(raw) + 1
+                val url = raw.toHttpUrlOrNull()
+                if (url == null) {
+                    report("probe_failed attempt=$probe reason=invalid_test_url")
+                    return@request -1L
+                }
+                val started = System.nanoTime()
+                val elapsed = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started).coerceAtLeast(1L) }
+                client.newCall(Request.Builder().url(url).header("Cache-Control", "no-store").build())
+                    .read(onFailure = { error ->
+                        val reason = when (error) {
+                            is java.net.SocketTimeoutException -> "timeout"
+                            is java.net.ConnectException -> "connect_failed"
+                            is java.net.UnknownHostException -> "dns_failed"
+                            is javax.net.ssl.SSLException -> "tls_failed"
+                            else -> error.javaClass.simpleName
+                        }
+                        report("probe_failed attempt=$probe target=${url.host} reason=$reason elapsed_ms=${elapsed()}")
+                    }) { response ->
+                        val passed = if (strict) HttpUtil.acceptsReachabilityResponse(raw, response)
+                            else response.code == 204 || (response.code == 200 && !url.encodedPath.endsWith("/generate_204"))
+                        val ms = elapsed()
+                        report("probe_response attempt=$probe target=${url.host} http=${response.code} accepted=$passed elapsed_ms=$ms")
+                        if (passed) ms else -1L
+                    } ?: -1L
+            }
+            val result = if (strict) coroutineScope {
+                urls.map { url -> async { measureRequest(url) } }.awaitAll()
+                    .takeIf { results -> results.isNotEmpty() && results.all { it > 0L } }?.maxOrNull() ?: -1L
+            } else firstSuccessfulConnectionDelay(urls, measureRequest)
+            onRequestsFinished()
+            return result
+        }
+        if (outrole == null) return measure(port)
+        val config = outroleConfiguration(outrole, port, keepOutroleMask = true)
+        if (config == null) {
+            report("probe_failed reason=outrole_config_unavailable")
+            return -1L
+        }
+        return AetherCoreManager.withProbeExit(context, AetherExit.PLAIN, "live-route-card-ping", config) {
+            report("outrole_proxy_ready")
+            measure(it)
+        }
+            ?: run {
+                report("probe_failed reason=outrole_proxy_unavailable")
+                -1L
+            }
     }
 
     private suspend fun measure(
@@ -83,6 +180,25 @@ internal object AetherEndpointSpeedTest {
         val client = http.newBuilder()
             .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(AppConfig.LOOPBACK, port)))
             .build()
+        if (settings.latencyOnly) {
+            val pingMs = reachabilityDelay(client, AppConfig.DELAY_TEST_URL, settings.timeoutMs)
+            val connectionMs = pingMs?.let {
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - connectionStarted).coerceAtLeast(1L)
+            }
+            return AetherSpeedSample(pingMs = pingMs, connectionMs = connectionMs)
+        }
+        if (BuildConfig.DEBUG && settings.calibrationMode != null) {
+            val remainingMs = settings.connectTimeoutMs -
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - connectionStarted)
+            if (remainingMs <= 0) return AetherSpeedSample()
+            val socialMode = settings.calibrationMode == AetherCalibrationMode.SOCIAL
+            val delayMs = if (socialMode) routeHealth(client, remainingMs)
+                else reachabilityDelay(client, AppConfig.YOUTUBE_REACHABILITY_URL, remainingMs)
+            if (delayMs == null) return AetherSpeedSample()
+            val connectionMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - connectionStarted).coerceAtLeast(1L)
+            val socialPassed = if (socialMode) true else null
+            return AetherSpeedSample(connectionMs = connectionMs, socialPassed = socialPassed)
+        }
         val responseLatency = AtomicLong()
         val firstDataAt = AtomicLong()
         val downTrace = TransferTrace()
@@ -90,16 +206,18 @@ internal object AetherEndpointSpeedTest {
         val connectionRemainingMs = TimeUnit.NANOSECONDS.toMillis(
             TimeUnit.MILLISECONDS.toNanos(settings.connectTimeoutMs) - (System.nanoTime() - connectionStarted),
         )
-        val download = download(client, settings, responseLatency, downTrace, firstDataAt, connectionRemainingMs)
+        val connections = settings.downloadConnections
+        val download = if (connections != null && connections > 1) {
+            parallelDownload(client, settings, responseLatency, downTrace, firstDataAt, connectionRemainingMs, connections)
+        } else {
+            val downloadClient = if (connections == 1) {
+                client.newBuilder().protocols(listOf(Protocol.HTTP_1_1)).build()
+            } else client
+            download(downloadClient, settings, responseLatency, downTrace, firstDataAt, connectionRemainingMs)
+        }
         val downloadLatency = responseLatency.get().takeIf { it > 0 }
-        val latency = if (ping && downloadLatency == null) withTimeoutOrNull(settings.timeoutMs) {
-            val pingUrl = testUrl("ping")
-            val request = Request.Builder().url(pingUrl).build()
-            val started = System.nanoTime()
-            client.newCall(request).read { response ->
-                if (response.isSuccessful) TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-                    .coerceAtLeast(1L) else null
-            }
+        val latency = if (ping && downloadLatency == null) {
+            reachabilityDelay(client, testUrl("ping"), settings.timeoutMs)
         } else downloadLatency
         val upload = if (ping || download != null) upload(client, settings, upTrace) else null
         val sample = AetherSpeedSample(latency, download, upload,
@@ -216,6 +334,7 @@ internal object AetherEndpointSpeedTest {
 
     internal fun outroleConfiguration(
         outrole: OutboundBean, tunnelPort: Int, mask: String? = null, requestPort: Int = 0, exitPort: Int = 0,
+        keepOutroleMask: Boolean = false,
     ): String? {
         val tunnelTag = "aether-probe-tunnel"
         val exit = outrole.copy(
@@ -249,6 +368,7 @@ internal object AetherEndpointSpeedTest {
             routing = V2rayConfig.RoutingBean(domainStrategy = "AsIs", rules = rules),
         )
         val content = (EchOutbound.serialize(config) as? EchOutbound.Result.Done)?.content ?: return null
+        if (keepOutroleMask) return content
         val json = JsonParser.parseString(content).asJsonObject
         for (outbound in json.getAsJsonArray("outbounds")) {
             if (outbound.asJsonObject.get("tag")?.asString == underlay?.tag) continue
@@ -274,18 +394,66 @@ internal object AetherEndpointSpeedTest {
         }
     }
 
-    private fun downloadRequest(settings: AetherSpeedSettings): Request = Request.Builder()
-        .url(testUrl("download", settings.downloadBytes))
+    private fun downloadRequest(bytes: Long): Request = Request.Builder()
+        .url(testUrl("download", bytes))
         .header("Accept-Encoding", "identity")
         .header("Cache-Control", "no-store")
         .build()
+
+    private suspend fun parallelDownload(
+        client: OkHttpClient, settings: AetherSpeedSettings,
+        responseLatency: AtomicLong, trace: TransferTrace,
+        firstDataAt: AtomicLong, connectionRemainingMs: Long,
+        connections: Int,
+    ): Double? = coroutineScope {
+        val count = connections.coerceIn(2, 8).toLong()
+        val total = settings.downloadBytes
+        if (total < count) {
+            return@coroutineScope download(client, settings, responseLatency, trace, firstDataAt, connectionRemainingMs)
+        }
+        val dispatcher = Dispatcher().apply { maxRequestsPerHost = count.toInt() }
+        val results = List(count.toInt()) { index ->
+            async {
+                val pool = ConnectionPool(0, 1, TimeUnit.SECONDS)
+                val connection = client.newBuilder().dispatcher(dispatcher).connectionPool(pool)
+                    .protocols(listOf(Protocol.HTTP_1_1)).build()
+                val part = TransferTrace()
+                val latency = AtomicLong()
+                val firstByte = AtomicLong()
+                val bytes = total / count + if (index.toLong() < total % count) 1 else 0
+                try {
+                    download(connection, settings, latency, part, firstByte, connectionRemainingMs, bytes)
+                    ParallelDownloadPart(part, latency.get(), firstByte.get(), System.nanoTime())
+                } finally {
+                    pool.evictAll()
+                }
+            }
+        }.awaitAll()
+        val first = results.filter { it.firstByte > 0 }.minByOrNull { it.firstByte }
+        trace.bytes = results.sumOf { it.trace.bytes }
+        trace.httpStatus = results.firstNotNullOfOrNull { it.trace.httpStatus }
+        trace.status = when {
+            trace.bytes == total -> "complete"
+            trace.bytes > 0 -> "partial_parallel_download"
+            else -> results.first().trace.status
+        }
+        LogUtil.i(AppConfig.TAG, "Aether download test: connections=$count bytes=${trace.bytes}/$total status=${trace.status}")
+        if (first == null) return@coroutineScope null
+        firstDataAt.set(first.firstByte)
+        responseLatency.set(first.latency)
+        if (trace.bytes < minOf(32_000L, total / 2)) return@coroutineScope null
+        val end = results.filter { it.trace.bytes > 0 }.maxOf { it.finishedAt }
+        rate(trace.bytes, end - first.firstByte)
+    }
+
+    private data class ParallelDownloadPart(val trace: TransferTrace, val latency: Long, val firstByte: Long, val finishedAt: Long)
 
     private suspend fun download(
         client: OkHttpClient, settings: AetherSpeedSettings,
         responseLatency: AtomicLong, trace: TransferTrace,
         firstDataAt: AtomicLong, connectionRemainingMs: Long,
+        limit: Long = settings.downloadBytes,
     ): Double? = coroutineScope {
-        val limit = settings.downloadBytes
         val firstByte = CompletableDeferred<Long>()
         val requestStarted = System.nanoTime()
         val requestDeadline = requestStarted + TimeUnit.MILLISECONDS.toNanos(settings.timeoutMs)
@@ -296,7 +464,7 @@ internal object AetherEndpointSpeedTest {
             return@coroutineScope null
         }
         val transfer = async {
-            client.newCall(downloadRequest(settings)).read(onIo = { trace.status = "io_error" }) { response ->
+            client.newCall(downloadRequest(limit)).read(onIo = { trace.status = "io_error" }) { response ->
                 if (!response.isSuccessful) {
                     trace.httpStatus = response.code
                     trace.status = "http_error"
@@ -400,11 +568,16 @@ internal object AetherEndpointSpeedTest {
 
     private fun rate(bytes: Long, nanos: Long): Double = bytes * 8_000.0 / nanos.coerceAtLeast(1_000_000L)
 
-    private suspend fun <T> Call.read(onIo: () -> Unit = {}, sample: (Response) -> T?): T? = suspendCancellableCoroutine { continuation ->
+    private suspend fun <T> Call.read(
+        onIo: () -> Unit = {}, onFailure: (IOException) -> Unit = {}, sample: (Response) -> T?,
+    ): T? = suspendCancellableCoroutine { continuation ->
         continuation.invokeOnCancellation { cancel() }
         enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                if (continuation.isActive) onIo()
+                if (continuation.isActive) {
+                    onIo()
+                    onFailure(e)
+                }
                 continuation.resume(null)
             }
 

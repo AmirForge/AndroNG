@@ -2,6 +2,7 @@ package com.v2ray.ang.core
 
 import com.v2ray.ang.dto.AetherEndpoint
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.enums.AetherIpVersion
 import com.v2ray.ang.enums.AetherTransport
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.enums.AetherScanMode
@@ -39,17 +40,24 @@ class AetherRouteRefreshTest {
     fun `checkbox selects the scan family and excludes cached routes from the other family`() {
         val ipv4 = ProfileItem.create(EConfigType.AETHER).copy(aetherIpVersion = "v4")
         assertEquals("v6", AetherRouteRefresh.forEndpointScan(ipv4, true).aetherIpVersion)
-        assertEquals(ipv4, AetherRouteRefresh.forEndpointScan(ipv4.copy(aetherIpVersion = "both"), false))
-        assertEquals(ipv4, AetherRouteRefresh.forEndpointScan(ipv4.copy(aetherIpVersion = "v6"), false))
+        for (family in AetherIpVersion.entries) {
+            val configured = ipv4.copy(aetherIpVersion = family.type)
+            assertEquals(configured, AetherRouteRefresh.forEndpointScan(configured, false))
+            assertEquals("v6", AetherRouteRefresh.forEndpointScan(configured, true).aetherIpVersion)
+            val fresh = AetherCoreManager.freshScanArguments(listOf("--ip", family.type), false)
+            assertEquals(family.type, AetherCoreManager.valueAfter(fresh, "--ip"))
+        }
         val route = AetherScanResult(AetherEndpoint("2001:db8::1", 443))
         with(AetherRouteRefresh.Companion) {
-            assertEquals(true, route.matchesEndpointFamily(true))
-            assertEquals(false, route.matchesEndpointFamily(false))
-            assertEquals(false, route.copy(innerHop = AetherEndpoint("192.0.2.1", 443)).matchesEndpointFamily(true))
-            assertEquals(false, route.copy(endpoint = AetherEndpoint("192.0.2.1", 443)).matchesEndpointFamily(true))
+            assertEquals(true, route.matchesEndpointFamily(AetherIpVersion.V6))
+            assertEquals(false, route.matchesEndpointFamily(AetherIpVersion.V4))
+            assertEquals(false, route.copy(innerHop = AetherEndpoint("192.0.2.1", 443)).matchesEndpointFamily(AetherIpVersion.V6))
+            assertEquals(false, route.copy(endpoint = AetherEndpoint("192.0.2.1", 443)).matchesEndpointFamily(AetherIpVersion.V6))
             val v4Route = route.copy(endpoint = AetherEndpoint("192.0.2.1", 443))
-            assertEquals(true, v4Route.matchesEndpointFamily(false))
-            assertEquals(false, v4Route.copy(innerHop = route.endpoint).matchesEndpointFamily(false))
+            assertEquals(true, v4Route.matchesEndpointFamily(AetherIpVersion.V4))
+            assertEquals(true, v4Route.matchesEndpointFamily(AetherIpVersion.DUAL))
+            assertEquals(true, route.matchesEndpointFamily(AetherIpVersion.DUAL))
+            assertEquals(false, v4Route.copy(innerHop = route.endpoint).matchesEndpointFamily(AetherIpVersion.V4))
         }
     }
 
@@ -184,14 +192,15 @@ class AetherRouteRefreshTest {
     }
 
     @Test
-    fun `an unset schedule refreshes at the next local quarter hour`() {
+    fun `an unset schedule refreshes at the next local hour`() {
         val zone = ZoneId.of("Asia/Tehran")
         val schedule = AetherRouteRefresh.decode(null, zone)
         val now = Instant.parse("2026-12-01T08:35:00Z").toEpochMilli()
-        val nextQuarter = Instant.parse("2026-12-01T08:45:00Z").toEpochMilli()
+        val nextHour = Instant.parse("2026-12-01T09:30:00Z").toEpochMilli()
         assertEquals(true, schedule.enabled)
-        assertEquals(15, schedule.intervalMinutes)
-        assertEquals(nextQuarter, schedule.nextDue(now, zone))
+        assertEquals(60, schedule.intervalMinutes)
+        assertEquals(nextHour, schedule.nextDue(now, zone))
+        assertEquals(15, AetherRouteRefresh.decode("15:1000:false").intervalMinutes)
     }
 
     @Test

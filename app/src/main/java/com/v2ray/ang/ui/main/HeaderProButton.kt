@@ -80,6 +80,7 @@ internal fun HeaderProButton(
     expired: Boolean,
     actionOpen: Boolean,
     modifier: Modifier = Modifier,
+    unavailable: Boolean = false,
     onClick: () -> Unit,
 ) {
     val titleInk = Color(0xFFF6E8EE)
@@ -94,7 +95,7 @@ internal fun HeaderProButton(
     }
     val days = ((expiresAt - now).coerceAtLeast(0) + 86_399) / 86_400
     val detail = when {
-        !proGroup -> null
+        !proGroup || unavailable -> null
         expired || (expiresAt > 0 && days == 0L) -> stringResource(R.string.subscription_expired_header)
         expiresAt > 0 -> {
             val count = days.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -102,12 +103,16 @@ internal fun HeaderProButton(
         }
         else -> null
     }
-    val title = stringResource(if (proGroup) R.string.home_pro_info else R.string.home_pro_code)
+    val title = stringResource(when {
+        unavailable -> R.string.decoy_compatibility_unsupported
+        proGroup -> R.string.home_pro_info
+        else -> R.string.home_pro_code
+    })
     val status = ProStatusText(proGroup, title, detail)
     val accessibleLabel = listOfNotNull(title, detail).joinToString(" · ")
     val density = LocalDensity.current
     val titleStyle = MaterialTheme.typography.labelMedium.copy(
-        fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp, fontWeight = FontWeight.SemiBold,
+        fontSize = if (unavailable) 11.sp else 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp, fontWeight = FontWeight.SemiBold,
     )
     val detailStyle = MaterialTheme.typography.labelSmall.copy(
         fontSize = 11.sp, lineHeight = 16.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium,
@@ -115,10 +120,10 @@ internal fun HeaderProButton(
     val textMeasurer = rememberTextMeasurer()
     fun measureLine(text: String, style: TextStyle): Int =
         textMeasurer.measure(text, style, maxLines = 1).size.width
-    val targetWidth = remember(title, detail, density, titleStyle, detailStyle, textMeasurer) {
+    val targetWidth = remember(title, detail, unavailable, density, titleStyle, detailStyle, textMeasurer) {
         val titleWidth = measureLine(title, titleStyle)
         val detailWidth = detail?.let { measureLine(it, detailStyle) } ?: 0
-        with(density) { (titleWidth + detailWidth).toDp() + if (detail == null) 45.dp else 60.dp }
+        with(density) { (titleWidth + detailWidth).toDp() + if (unavailable) 24.dp else if (detail == null) 45.dp else 60.dp }
     }
     val width by animateDpAsState(
         targetWidth.coerceAtLeast(84.dp),
@@ -160,7 +165,9 @@ internal fun HeaderProButton(
     Box(
         modifier.width(width).heightIn(min = 48.dp)
             .semantics { contentDescription = accessibleLabel }
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
+            .then(if (unavailable) Modifier else Modifier.clickable(
+                interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick,
+            )),
         contentAlignment = Alignment.CenterStart,
     ) {
         Surface(
@@ -243,7 +250,7 @@ internal fun HeaderProButton(
                             color = roseInk, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Spacer(Modifier.size(14.dp).graphicsLayer { rotationZ = arrowRotation }.drawWithCache {
+                    if (!unavailable) Spacer(Modifier.size(14.dp).graphicsLayer { rotationZ = arrowRotation }.drawWithCache {
                         val chevron = Path().apply {
                             moveTo(size.width * .05f, size.height * .25f)
                             lineTo(size.width * .49f, size.height * .55f)
@@ -267,3 +274,4 @@ internal fun HeaderProButton(
         }
     }
 }
+

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="debug_highest_upload_run">Highest Upload</string>
+    <string name="debug_highest_upload_queued">Background upload test queued</string>
+    <string name="debug_highest_upload_unavailable">No upload test could be queued</string>
+    <string name="debug_exit_nodes">Managed exit nodes (%1$d)</string>
+    <string name="debug_exit_auto">Automatic (Least Ping)</string>
+    <string name="debug_exit_tunnel">Tunnel</string>
+    <string name="debug_exit_active">Active</string>
+    <string name="debug_exit_reconnect">Reconnect to use the selected exit node</string>
+    <string name="debug_exit_unavailable">Selected exit node unavailable</string>
+    <string name="title_pref_highest_upload_auto">Automatic Highest Upload</string>
+    <string name="summary_pref_highest_upload_auto">Periodically test upload speed in the background using the panel schedule. Uses internet data.</string>
+    <string name="decoy_compatibility_unsupported">NOT SUPPORTED</string>
+</resources>

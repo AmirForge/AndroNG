@@ -190,6 +190,10 @@ class AetherCoreManagerTest {
 
     @Test
     fun fragmentValuesReachTheCoreOnlyWhenFragmentingIsOn() {
+        val defaults = AetherCoreManager.buildArguments(profile(transport = AetherTransport.HTTP2, fragment = true), 10819)
+        assertEquals("128-192", valueAfter(defaults, "--fragment-size"))
+        assertEquals("1-2", valueAfter(defaults, "--fragment-delay"))
+
         val tuned = profile(transport = AetherTransport.HTTP2, fragment = true).apply {
             aetherFragmentSize = "32-16"
             aetherFragmentDelay = "5"

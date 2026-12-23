@@ -7,6 +7,17 @@ import org.junit.jupiter.api.Test
 import java.util.Base64
 
 class SoarModelsTest {
+    @Test fun bridgeUsesTheSelectedSidebarProfileOrAnUnambiguousMatch() {
+        val first = SoarProfile(zone = "dns.example.com", publicKey = key)
+        val second = first.copy(id = "second")
+        val cotton = SoarProfile(zone = "cotton.example.com", publicKey = "test-key", engine = DnsTunnelEngine.COTTEN)
+        val store = SoarStore(profiles = listOf(first, second, cotton), selectedId = second.id)
+        assertEquals(second, store.bridgeProfile(DnsTunnelEngine.SOAR))
+        assertEquals(cotton, store.bridgeProfile(DnsTunnelEngine.COTTEN))
+        assertNull(store.bridgeProfile(DnsTunnelEngine.STORM))
+        assertNull(store.copy(selectedId = cotton.id).bridgeProfile(DnsTunnelEngine.SOAR))
+    }
+
     @Test fun runtimeDefaultsAndInvalidControls() {
         val d = SoarRuntimeSettings()
         assertTrue(d.valid())

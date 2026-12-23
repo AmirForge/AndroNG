@@ -20,7 +20,7 @@ sealed interface MainStatus {
     data class ConnectionTest(val result: ConnectionTestResult, val aetherDisplayDelay: Long? = null) : MainStatus
 }
 
-enum class HomeSetup { CHECKING, PREPARING, RETRY, CHOOSE_CONFIG, GUIDE, READY }
+enum class HomeSetup { CHECKING, CHOOSE_CONFIG, GUIDE, READY }
 
 /**
  * Main UI state
@@ -34,6 +34,15 @@ data class MainUiState(
     val connectedProfile: com.v2ray.ang.dto.ConnectedProfile? = null,
     val routeRefresh: com.v2ray.ang.core.AetherRouteRefresh = com.v2ray.ang.core.AetherRouteRefresh(),
     val managedRouteRefreshSchedules: Map<String, com.v2ray.ang.core.ManagedRouteRefreshSchedule> = emptyMap(),
+    val decoyUnsupported: Boolean = false,
+    val dnsBridgeEnabled: Boolean = false,
+    val dnsBridgeLoading: Boolean = false,
+    val dnsBridgeEngines: List<com.v2ray.ang.core.soar.DnsTunnelEngine> = emptyList(),
+    val dnsBridgeEngine: com.v2ray.ang.core.soar.DnsTunnelEngine? = null,
+    val dnsBridgeResolverCount: Int = 0,
+    val dnsConnectionPhase: String = "idle",
+    val dnsConnectionAttempt: Int = 0,
+    val dnsConnectionTotal: Int = 0,
     val isTesting: Boolean = false,
     val status: MainStatus = MainStatus.Disconnected,
     val locateTarget: LocateTarget? = null,
@@ -54,6 +63,7 @@ data class MainUiState(
     val proBlockedUntil: Long = 0,
     val usageOpen: Boolean = false,
     val proInfoGroup: String? = null,
+    val decoyDailyUsage: Map<String, com.v2ray.ang.handler.DecoyDailyUsage> = emptyMap(),
     val usageGroup: String? = null,
     val usageLoading: Boolean = false,
     val diagnosticDialog: Boolean = false,
@@ -68,6 +78,8 @@ data class MainUiState(
     val refreshingAllEndpoints: Boolean = false,
     val refreshingAetherGuid: String? = null,
     val rebuildingAether: Boolean = false,
+    val startingAutoSelectGuid: String? = null,
+    val connectedCardGuid: String? = null,
     val aetherConnectionRequest: String? = null,
     val controlPanel: ControlPanelContent = ControlPanelContent(),
     val endpointRefreshResults: Map<String, Boolean> = emptyMap(),
@@ -80,6 +92,11 @@ data class MainUiState(
 ) {
     val isCreatingAether: Boolean get() = aetherProgress != null
     val canStartConnection: Boolean get() = homeSetup == HomeSetup.READY
+    val isDnsConnectionActive: Boolean get() = when (dnsConnectionPhase) {
+        "starting", "checking", "discovery", "connected" -> true
+        else -> false
+    }
+    val dnsPingBlocked: Boolean get() = dnsBridgeEnabled || isDnsConnectionActive
     val routeRefreshGroup: String get() = connectedProfile?.groupId ?: selectedGroupId
     fun effectiveRouteRefresh(group: String = routeRefreshGroup): com.v2ray.ang.core.AetherRouteRefresh =
         managedRouteRefreshSchedules[group]?.applyTo(routeRefresh) ?: routeRefresh
@@ -105,7 +122,6 @@ sealed interface MainAction {
     data object RefreshServiceState : MainAction
     data object RefreshControlPanel : MainAction
     data object DismissHomeCoach : MainAction
-    data object RetryHomeSetup : MainAction
     data object BuyProCode : MainAction
     data object OpenProSubscription : MainAction
     data object OpenUsageReport : MainAction
@@ -121,7 +137,7 @@ sealed interface MainAction {
     data object BuildDiagnosticConfigs : MainAction
     data object StartConverter : MainAction
     data object CloseConverter : MainAction
-    data class ConvertWith(val variant: Int, val source: String, val subscription: Boolean) : MainAction
+    data class ConvertWith(val variantKey: String, val source: String, val subscription: Boolean) : MainAction
     data object DismissDiagnosticConfigs : MainAction
     data class BuildDiagnosticConfigsWithOutRule(val guid: String) : MainAction
     data class DismissControlPanelUpdate(val versionCode: Int) : MainAction
@@ -149,6 +165,7 @@ sealed interface MainAction {
 
     data class SelectGroup(val groupId: String) : MainAction
     data class SelectServer(val guid: String) : MainAction
+    data class StartAutomaticConnection(val guid: String) : MainAction
     data class RemoveServer(val guid: String) : MainAction
 
     /** v2meda: a drag moved the profile [fromGuid] names to where the one [toGuid] names stands in [groupId]. */
@@ -165,10 +182,14 @@ sealed interface MainAction {
 
     data object RefreshAllAetherEndpoints : MainAction
     data class ScanAllAetherEndpoints(val mode: com.v2ray.ang.enums.AetherScanMode, val ipv6Only: Boolean = false) : MainAction
+    data object RunHighestUpload : MainAction
+    data object SwitchAetherRoute : MainAction
     data class EnableRouteRefresh(val enabled: Boolean) : MainAction
     data class SetDebugRouteRefreshTime(val hour: Int, val minute: Int) : MainAction
     data class ChangeRouteRefreshInterval(val steps: Int) : MainAction
     data class SetRadarIpv6Only(val enabled: Boolean) : MainAction
+    data class SetDnsBridgeEnabled(val enabled: Boolean) : MainAction
+    data class SelectDnsBridgeEngine(val engine: com.v2ray.ang.core.soar.DnsTunnelEngine) : MainAction
     data object CreateAetherProfile : MainAction
     data class RefreshAetherProfile(val guid: String, val rebuild: Boolean = false) : MainAction
     data class ConnectPreparedAether(val guid: String) : MainAction

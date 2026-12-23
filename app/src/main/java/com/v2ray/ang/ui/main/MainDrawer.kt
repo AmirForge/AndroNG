@@ -53,6 +53,10 @@ import com.v2ray.ang.ui.compose.verticalScrollbar
 
 enum class MainDestination(@DrawableRes val iconRes: Int, @StringRes val labelRes: Int) {
     Soar(R.drawable.ic_soar, R.string.soar_title),
+    SocialLab(R.drawable.ic_real_delay_bolt, R.string.social_lab_title),
+    UploadLab(R.drawable.ic_real_delay_bolt, R.string.upload_lab_title),
+    DecoyLab(R.drawable.ic_real_delay_bolt, R.string.decoy_lab_title),
+    OutroleLab(R.drawable.ic_logcat_24dp, R.string.outrole_lab_title),
     Subscriptions(R.drawable.ic_subscriptions_24dp, R.string.title_sub_setting),
     PerAppProxy(R.drawable.ic_per_apps_24dp, R.string.per_app_proxy_settings),
     Routing(R.drawable.ic_routing_24dp, R.string.routing_settings_title),
@@ -186,7 +190,10 @@ fun MainDrawerContent(
                     }
                 }
             }
-            drawerItems.forEachIndexed { index, item ->
+            val visibleItems = if (com.v2ray.ang.BuildConfig.DEBUG) {
+                drawerItems + listOf(MainDestination.SocialLab, MainDestination.OutroleLab, MainDestination.DecoyLab, MainDestination.UploadLab)
+            } else drawerItems
+            visibleItems.forEachIndexed { index, item ->
                 if (index == primaryDrawerItems.size) AppDivider()
                 NavigationDrawerItem(
                     label = { Text(stringResource(item.labelRes)) },

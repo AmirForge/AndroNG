@@ -7,12 +7,14 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.v2ray.ang.AppConfig.ANG_PACKAGE
 import com.v2ray.ang.core.AetherCoreManager
+import com.v2ray.ang.core.UploadPolicy
 import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.ui.compose.ThemeManager
+import com.v2ray.ang.ui.main.LabSelection
 
-class AngApplication : Application() {
+open class AngApplication : Application() {
     companion object {
         lateinit var application: AngApplication
     }
@@ -37,6 +39,7 @@ class AngApplication : Application() {
         super.onCreate()
 
         MmkvManager.initialize(this)
+        UploadPolicy.current = LabSelection
 
         AppLocaleManager.initialize(this)
 

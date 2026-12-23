@@ -84,11 +84,18 @@ class SoarVpnService : VpnService() {
             SoarStartDecision.Start -> Unit
         }
         stopping = false
+        val requestedProfileId = intent?.getStringExtra(MessageHelper.EXTRA_SOAR_PROFILE_ID)
+        phase = "starting"
+        resolver = ""
+        attempt = 0
+        total = 0
+        publish()
         setup = scope.launch {
             transition.withLock {
                 try {
                     val data = SoarRepository.load()
-                    val profile = data.profiles.firstOrNull { it.id == data.selectedId } ?: error("missing profile")
+                    val selectedId = requestedProfileId ?: data.selectedId
+                    val profile = data.profiles.firstOrNull { it.id == selectedId } ?: error("missing profile")
                     require(profile.valid())
                     profileId = profile.id
                     val resolvers = data.resolverProfiles.firstOrNull { it.id == data.resolverId }?.addresses.orEmpty()
@@ -337,8 +344,12 @@ class SoarVpnService : VpnService() {
             process?.destroy()
             kotlinx.coroutines.withTimeoutOrNull(2500) { setup?.cancelAndJoin(); transition.withLock { cleanup() } }
         }
-        phase = "idle"
-        MessageHelper.sendSoarState(this, phase)
+        if (phase != "failed") {
+            phase = "idle"
+            MessageHelper.sendSoarState(this, phase)
+        } else {
+            MessageHelper.sendSoarState(this, phase, resolver, attempt, total)
+        }
         NotificationHelper.stopForeground(this)
         super.onDestroy()
     }

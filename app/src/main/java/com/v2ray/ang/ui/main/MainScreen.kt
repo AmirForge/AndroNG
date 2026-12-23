@@ -26,8 +26,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -36,7 +34,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
@@ -75,7 +72,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -91,6 +87,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 @Composable
@@ -99,23 +96,27 @@ fun MainScreen(
     onAction: (MainAction) -> Unit,
     onNavigate: (MainDestination) -> Unit,
     startupVisible: Boolean = false,
+    findingExitRoute: Boolean = false,
 ) {
     val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
-    when (uiState.homeSetup) {
-        HomeSetup.CHECKING, HomeSetup.PREPARING, HomeSetup.RETRY -> {
-            HomeSetupProgress(
-                failed = uiState.homeSetup == HomeSetup.RETRY,
-                onRetry = { onAction(MainAction.RetryHomeSetup) },
-            )
-            return
-        }
-        else -> Unit
-    }
     uiState.converter?.let { converter ->
         ConfigConverterScreen(converter, uiState, onAction)
         return
     }
-    val groups = uiState.groups
+    val tabs = remember(uiState.groups) { subscriptionLayout(uiState.groups) }
+    val groups = tabs.pages
+    var expandedGroupId by rememberSaveable { mutableStateOf<String?>(null) }
+    val pagerGroups = remember(tabs, expandedGroupId, uiState.selectedGroupId) {
+        tabs.parents.flatMap { parent ->
+            if (parent.id == expandedGroupId) {
+                listOf(parent) + tabs.children[parent.id].orEmpty()
+            } else {
+                // Keep the currently selected child visible when its menu closes,
+                // using its parent's single page slot.
+                listOf(tabs.children[parent.id].orEmpty().firstOrNull { it.id == uiState.selectedGroupId } ?: parent)
+            }
+        }
+    }
     val onboardingGuide = uiState.homeSetup == HomeSetup.GUIDE
     val isLoading by mainViewModel.isLoading.collectAsStateWithLifecycle()
     val isRunning = uiState.isRunning
@@ -127,7 +128,7 @@ fun MainScreen(
             connectTapped = false
         }
     }
-    val showConnectionAnimation = connectTapped || isRunning || isConnecting
+    val showConnectionAnimation = connectTapped || findingExitRoute || isRunning || isConnecting
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner, uiState.selectedGroupId) {
         val group = uiState.selectedGroupId
@@ -167,7 +168,22 @@ fun MainScreen(
     }
     var refreshBurstOrigin by remember { mutableStateOf(Rect.Zero) }
     val connected = uiState.connectedProfile
-    val displayText = mainViewModel.formatStatus(uiState.status)
+    val dnsPhase = uiState.dnsConnectionPhase
+    val dnsActive = uiState.isDnsConnectionActive
+    val dnsStatus = when (dnsPhase) {
+        "connected" -> stringResource(R.string.soar_connected)
+        "failed" -> stringResource(R.string.dns_bridge_cannot_connect)
+        else -> stringResource(R.string.soar_checking)
+    }
+    val dnsProgress = if (uiState.dnsConnectionTotal > 0) {
+        "${uiState.dnsConnectionAttempt}/${uiState.dnsConnectionTotal} ${dnsStatus}"
+    } else dnsStatus
+    val displayText = when {
+        dnsActive -> dnsProgress
+        findingExitRoute && !isConnecting && !isRunning -> stringResource(R.string.aether_finding_exit_route)
+        dnsPhase == "failed" && !isRunning -> dnsProgress
+        else -> mainViewModel.formatStatus(uiState.status)
+    }
     val selectedGuid = uiState.selectedGuid
     val doubleColumnDisplay = uiState.doubleColumnDisplay
     val confirmRemove = uiState.confirmRemove
@@ -208,16 +224,18 @@ fun MainScreen(
         }
     }
 
-    val pagerState = rememberPagerState(
-        initialPage = groups.indexOfFirst { it.id == uiState.selectedGroupId }.coerceAtLeast(0),
-        pageCount = { groups.size.coerceAtLeast(1) }
-    )
+    val pagerState = androidx.compose.runtime.key(pagerGroups.map { it.id }) {
+        rememberPagerState(
+            initialPage = pagerGroups.indexOfFirst { it.id == uiState.selectedGroupId }.coerceAtLeast(0),
+            pageCount = { pagerGroups.size.coerceAtLeast(1) },
+        )
+    }
     val coachAnchors = remember { HomeCoachAnchors() }
     var coachStep by rememberSaveable { mutableStateOf<HomeCoachStep?>(null) }
     var coachGuid by rememberSaveable { mutableStateOf<String?>(null) }
     var coachScanOpen by rememberSaveable { mutableStateOf(false) }
     val activeCoachStep = coachStep.takeIf { uiState.showHomeCoach }
-    val activePageId = groups.getOrNull(pagerState.settledPage)?.id
+    val activePageId = pagerGroups.getOrNull(pagerState.settledPage)?.id
     val coachConfig = if (uiState.showHomeCoach && coachStep == null) coachAnchors.firstConfig() else null
     val canIntroduceCoach = !startupVisible && coachConfig != null && coachAnchors.find(HomeCoachStep.Radar) != null &&
         !showSearch && !showScanModes && !isLoading && !uiState.isCreatingAether &&
@@ -254,16 +272,16 @@ fun MainScreen(
         lazyGridStates.keys.retainAll(validGroupIds)
     }
 
-    LaunchedEffect(groups, uiState.selectedGroupId) {
-        if (groups.isEmpty()) return@LaunchedEffect
-        val selectedIndex = groups.indexOfFirst { it.id == uiState.selectedGroupId }
+    LaunchedEffect(pagerGroups, uiState.selectedGroupId, pagerState) {
+        if (pagerGroups.isEmpty()) return@LaunchedEffect
+        val selectedIndex = pagerGroups.indexOfFirst { it.id == uiState.selectedGroupId }
             .takeIf { it >= 0 } ?: 0
         if (!pagerState.isScrollInProgress && pagerState.settledPage != selectedIndex) {
             pagerState.scrollToPage(selectedIndex)
         }
     }
 
-    val latestGroups by rememberUpdatedState(groups)
+    val latestGroups by rememberUpdatedState(pagerGroups)
     // Height of the floating connection bar, so the server lists can scroll clear of it.
     var bottomBarHeightPx by remember { mutableIntStateOf(0) }
     var progressHeightPx by remember { mutableIntStateOf(0) }
@@ -271,10 +289,14 @@ fun MainScreen(
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
+            .drop(1)
             .collect { page ->
                 val currentGroups = latestGroups
                 if (page in currentGroups.indices) {
-                    onAction(MainAction.SelectGroup(currentGroups[page].id))
+                    val id = currentGroups[page].id
+                    val owner = tabs.owner[id] ?: id
+                    if (expandedGroupId != null && expandedGroupId != owner) expandedGroupId = null
+                    onAction(MainAction.SelectGroup(id))
                 }
             }
     }
@@ -314,7 +336,13 @@ fun MainScreen(
     if (showScanModes || showCoachScan) {
         RadarScanSheet(
             schedule = uiState.effectiveRouteRefresh(),
-            managedSchedule = uiState.managedRouteRefreshSchedules[uiState.routeRefreshGroup],
+            dnsBridgeEnabled = uiState.dnsBridgeEnabled,
+            dnsBridgeLoading = uiState.dnsBridgeLoading,
+            dnsBridgeEngines = uiState.dnsBridgeEngines,
+            dnsBridgeEngine = uiState.dnsBridgeEngine,
+            dnsBridgeResolverCount = uiState.dnsBridgeResolverCount,
+            dnsConnectionActive = dnsActive,
+            canSwitchRoute = uiState.isRunning && uiState.connectedProfile?.supportsRouteRefresh == true,
             onAction = onAction,
             onDismiss = {
                 if (showCoachScan) coachScanOpen = false else showScanModes = false
@@ -369,6 +397,7 @@ fun MainScreen(
         ProInfoSheet(
             subscriptionName = proInfoGroup.remarks,
             usage = uiState.liveSubscriptionStatus[proInfoGroup.id] ?: proInfoGroup.usageInfo,
+            decoyUsage = uiState.decoyDailyUsage[proInfoGroup.id],
             schedule = uiState.effectiveRouteRefresh(proInfoGroup.id).takeIf { it.enabled },
             nextSubscriptionUpdateAt = proInfoGroup.nextSubscriptionUpdateAt,
             onDismiss = { onAction(MainAction.CloseProInfo) },
@@ -450,6 +479,7 @@ fun MainScreen(
                     isLoading = isLoading || uiState.isCreatingAether,
                     isPro = uiState.isPro,
                     isTesting = uiState.isTesting,
+                    pingEnabled = !uiState.dnsPingBlocked,
                     refreshingEndpoints = uiState.refreshingAllEndpoints,
                     showSearch = showSearch,
                     searchQuery = searchQuery,
@@ -520,6 +550,7 @@ fun MainScreen(
                             importing = isLoading || uiState.isCreatingAether,
                             energised = uiState.rebuildingAether,
                             selectedGroupId = uiState.selectedGroupId,
+                            decoyUnsupported = uiState.decoyUnsupported && HighestUpload.isPanelAll(uiState.selectedGroupId),
                             proActionOpen = uiState.proDialog || proInfoGroup?.id == uiState.selectedGroupId,
                             onAction = onAction,
                         )
@@ -531,30 +562,27 @@ fun MainScreen(
                             )
                         }
                     }
-                    if (groups.size > 1) {
-                        GroupTabBar(
-                            groups = groups,
-                            selectedTabIndex = pagerState.currentPage.coerceIn(0, groups.lastIndex),
-                            mainViewModel = mainViewModel,
-                            onTabClick = { targetIndex ->
-                                if (!onboardingGuide) scope.launch {
-                                    pagerState.navigateToPageOptimized(
-                                        targetPage = targetIndex,
-                                        animateAdjacentPage = true
-                                    )
+                    if (groups.isNotEmpty()) GroupTabBar(
+                            tabs = tabs,
+                            selectedId = pagerGroups.getOrNull(pagerState.currentPage)?.id,
+                            expanded = expandedGroupId,
+                            onExpandedChange = { expandedGroupId = it },
+                            onTabClick = { targetId ->
+                                if (!onboardingGuide && groups.any { it.id == targetId }) {
+                                    val targetOwner = tabs.owner[targetId] ?: targetId
+                                    if (expandedGroupId != targetOwner) expandedGroupId = null
+                                    onAction(MainAction.SelectGroup(targetId))
                                 }
                             }
-                        )
-                    }
-
-                    if (groups.isNotEmpty()) HorizontalPager(
+                    ) {
+                    HorizontalPager(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize(),
                         userScrollEnabled = !onboardingGuide,
-                        beyondViewportPageCount = 1,
-                        key = { page -> groups.getOrNull(page)?.id ?: "group-page-$page" }
+                        beyondViewportPageCount = 0,
+                        key = { page -> pagerGroups.getOrNull(page)?.id ?: "group-page-$page" }
                     ) { page ->
-                        val group = groups.getOrNull(page) ?: return@HorizontalPager
+                        val group = pagerGroups.getOrNull(page) ?: return@HorizontalPager
 
                         CompositionLocalProvider(
                             LocalHomeCoachAnchors provides coachAnchors.takeIf {
@@ -565,9 +593,13 @@ fun MainScreen(
                             groupId = group.id,
                             starredTestGuids = uiState.starredTestGuids[group.id].orEmpty(),
                             endpointRefreshResults = uiState.endpointRefreshResults,
+                            decoyUnsupported = uiState.decoyUnsupported,
+                            decoyQuotaReached = uiState.decoyDailyUsage.filterValues { it.reached }.keys,
                             mainViewModel = mainViewModel,
                             selectedGuid = selectedGuid,
-                            connectedGuid = connected?.guid,
+                            connectedGuid = uiState.connectedCardGuid,
+                            startingAutoSelect = uiState.startingAutoSelectGuid != null ||
+                                (isRunning && connected == null && selectedGuid?.startsWith("_andro_all_preview:") == true),
                             isPreparingAether = uiState.isCreatingAether || isLoading,
                             refreshingAetherGuid = uiState.refreshingAetherGuid,
                             rebuildingAether = uiState.rebuildingAether,
@@ -581,9 +613,16 @@ fun MainScreen(
                             onRefreshAether = { guid, rebuild, bounds ->
                                 if (!uiState.isCreatingAether && !isLoading) {
                                     if (rebuild) refreshBurstOrigin = bounds
-                                    onAction(MainAction.RefreshAetherProfile(guid, rebuild))
+                                    if (guid.startsWith("_andro_all_preview:") ||
+                                        guid.startsWith(com.v2ray.ang.handler.MmkvManager.SPOOF_POLICY_PREFIX)
+                                    ) {
+                                        if (!uiState.rebuildingAether) {
+                                            onAction(MainAction.StartAutomaticConnection(guid))
+                                        }
+                                    } else onAction(MainAction.RefreshAetherProfile(guid, rebuild))
                                 }
                             },
+                            onAutoAction = { connected -> onAction(if (connected) MainAction.ToggleService else MainAction.CancelPreparation) },
                             onShareServer = { guid, profile ->
                                 shareTarget = Triple(guid, profile, false)
                             },
@@ -603,6 +642,7 @@ fun MainScreen(
                         )
                         }
                     }
+                    }
                 }
                 if (progress != null) {
                     AetherProgressPanel(
@@ -620,7 +660,7 @@ fun MainScreen(
                         .onSizeChanged { bottomBarHeightPx = it.height },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    uiState.aetherRouteDiagnostics?.let { diagnostics ->
+                    uiState.aetherRouteDiagnostics?.takeUnless { dnsActive }?.let { diagnostics ->
                         val directNetwork = uiState.directNetworkDiagnostics
                         ConnectionDiagnosticsCard(
                             directNetwork?.let { diagnostics.copy(operatorName = it.operatorName, asn = it.asn) } ?: diagnostics,
@@ -631,9 +671,11 @@ fun MainScreen(
                         displayText = displayText,
                         status = uiState.status,
                         scanningList = uiState.testProgress != null,
-                        isRunning = isRunning,
+                        isRunning = isRunning || dnsActive || findingExitRoute,
                         canConnect = uiState.canStartConnection,
-                        animateStars = showConnectionAnimation,
+                        animateStars = showConnectionAnimation || dnsActive,
+                        dnsProgress = dnsActive || dnsPhase == "failed" && !isRunning,
+                        pingEnabled = !uiState.dnsPingBlocked && !findingExitRoute,
                         onAction = { action ->
                             if (action == MainAction.ToggleService && !isRunning && selectedGuid != null && uiState.canStartConnection) {
                                 connectTapped = true
@@ -655,27 +697,6 @@ fun MainScreen(
     }
 }
 
-@Composable
-private fun HomeSetupProgress(failed: Boolean, onRetry: () -> Unit) {
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), contentAlignment = Alignment.Center) {
-            Column(
-                Modifier.widthIn(max = 360.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                if (!failed) CircularProgressIndicator()
-                Text(
-                    stringResource(if (failed) R.string.home_setup_failed else R.string.home_setup_preparing),
-                    style = MaterialTheme.typography.titleLarge,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
-                if (failed) Button(onClick = onRetry) { Text(stringResource(R.string.home_setup_retry)) }
-            }
-        }
-    }
-}
-
 internal suspend fun pulseAetherRefreshHaptics(onPulse: () -> Unit) {
     while (currentCoroutineContext().isActive) {
         delay(900)
@@ -693,6 +714,7 @@ private fun HomeHeader(
     energised: Boolean,
     selectedGroupId: String,
     proActionOpen: Boolean,
+    decoyUnsupported: Boolean,
     onAction: (MainAction) -> Unit,
 ) {
     val compactHeight = LocalConfiguration.current.screenHeightDp < 480
@@ -720,7 +742,8 @@ private fun HomeHeader(
                         scaleX = artworkScale.value
                         scaleY = artworkScale.value
                     }
-                    if (displayedExpired) ExpiredSubscriptionPlanet(scaledArtwork)
+                    if (decoyUnsupported) androidx.compose.runtime.key(selectedGroupId) { DecoyCompatibilityGalaxy(scaledArtwork) }
+                    else if (displayedExpired) ExpiredSubscriptionPlanet(scaledArtwork)
                     else ConnectionGalaxy(animated = animateGalaxy, energised = energised, modifier = scaledArtwork)
                 }
             }
@@ -736,7 +759,8 @@ private fun HomeHeader(
                     proGroup = proGroup,
                     expiresAt = expiresAt,
                     expired = expired,
-                    actionOpen = proActionOpen,
+                    actionOpen = proActionOpen && !decoyUnsupported,
+                    unavailable = decoyUnsupported,
                     modifier = Modifier.padding(top = 3.dp, bottom = 5.dp),
                 ) {
                     onAction(if (proGroup) MainAction.OpenProInfo(selectedGroupId) else MainAction.OpenProSubscription)
@@ -810,7 +834,11 @@ private fun HomeShortcut(title: String, icon: Int, modifier: Modifier = Modifier
                 modifier = Modifier.size(17.dp),
                 tint = colors.primary,
             )
-            Text(title, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            HomeShortcutLabel(title)
         }
     }
 }
+
+
+
+

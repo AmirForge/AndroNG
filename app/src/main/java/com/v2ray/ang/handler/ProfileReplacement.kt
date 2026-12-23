@@ -20,6 +20,9 @@ internal object ProfileReplacement {
         if (!hasEndpointInput(retained)) return draft
         retained.aetherUserMasqueSni = draft.aetherUserMasqueSni
         retained.aetherUserMasqueSniRevision = draft.aetherUserMasqueSniRevision
+        retained.aetherTcpReceiveBufferKiB = draft.aetherTcpReceiveBufferKiB
+        retained.aetherTcpSendBufferKiB = draft.aetherTcpSendBufferKiB
+        retained.aetherDownloadConnections = draft.aetherDownloadConnections
         val count = AetherScanner.endpointCount(retained)
         if (count > 1 && AetherIpVersion.fromString(stored.aetherIpVersion) == AetherIpVersion.fromString(draft.aetherIpVersion)) {
             stored.aetherEndpoints?.takeIf { it.isNotEmpty() }?.let { retained.aetherEndpoints = it.take(count) }
@@ -41,13 +44,29 @@ internal object ProfileReplacement {
                 AetherProtocol.fromString(old.aetherProtocol) == protocol &&
                 (!protocol.overMasque || AetherTransport.fromString(old.aetherTransport) == transport) &&
                 old.aetherOutrole == incoming.aetherOutrole &&
+                old.aetherEmbeddedExitNode?.duplicateIdentity() == incoming.aetherEmbeddedExitNode?.duplicateIdentity() &&
                 old.aetherEmbeddedOutrole?.duplicateIdentity() == incoming.aetherEmbeddedOutrole?.duplicateIdentity() &&
                 old.aetherExitNode == incoming.aetherExitNode
         }
         val user = matching.firstOrNull { !it.aetherUserMasqueSni.isNullOrBlank() }
-        val retained = if (protocol.overMasque && incoming.aetherUserMasqueSni == null && user != null) {
+        val withUserSni = if (protocol.overMasque && incoming.aetherUserMasqueSni == null && user != null) {
             incoming.copy(aetherUserMasqueSni = user.aetherUserMasqueSni, aetherUserMasqueSniRevision = user.aetherUserMasqueSniRevision)
         } else incoming
+        val receiveBuffer = withUserSni.aetherTcpReceiveBufferKiB
+            ?: matching.firstNotNullOfOrNull { it.aetherTcpReceiveBufferKiB }
+        val sendBuffer = withUserSni.aetherTcpSendBufferKiB
+            ?: matching.firstNotNullOfOrNull { it.aetherTcpSendBufferKiB }
+        val downloadConnections = withUserSni.aetherDownloadConnections
+            ?: matching.firstNotNullOfOrNull { it.aetherDownloadConnections }
+        val retained = if (receiveBuffer != withUserSni.aetherTcpReceiveBufferKiB ||
+            sendBuffer != withUserSni.aetherTcpSendBufferKiB || downloadConnections != withUserSni.aetherDownloadConnections
+        ) {
+            withUserSni.copy(
+                aetherTcpReceiveBufferKiB = receiveBuffer,
+                aetherTcpSendBufferKiB = sendBuffer,
+                aetherDownloadConnections = downloadConnections,
+            )
+        } else withUserSni
         if (hasEndpointInput(retained)) return retained
         val donor = matching.mapNotNull { old ->
             val outer = if (protocol.twoHops) AetherEndpoint.parse(old.aetherWiwOuter)

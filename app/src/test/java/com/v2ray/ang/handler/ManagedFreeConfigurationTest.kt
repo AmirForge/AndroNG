@@ -2,6 +2,7 @@ package com.v2ray.ang.handler
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
@@ -9,6 +10,18 @@ import java.io.IOException
 import java.util.Base64
 
 class ManagedFreeConfigurationTest {
+    @Test
+    fun `managed feed digest ignores fresh encryption but detects a changed profile and order`() {
+        val first = "vless://test@one.example:443#First"
+        val second = "vless://test@two.example:443#Second"
+        val wrap = com.v2ray.ang.fmt.AetherSetupLink.Companion::wrapProfile
+        val original = listOf(wrap(first), second).joinToString("\n")
+        val regenerated = listOf(wrap(first), second).joinToString("\r\n")
+        assertEquals(ManagedSubscriptionUpdate.contentDigest(original), ManagedSubscriptionUpdate.contentDigest(regenerated))
+        assertEquals(ManagedSubscriptionUpdate.contentDigest(original), ManagedSubscriptionUpdate.contentDigest("$first\n$second"))
+        assertNotEquals(ManagedSubscriptionUpdate.contentDigest(original), ManagedSubscriptionUpdate.contentDigest("$second\n$first"))
+        assertNotEquals(ManagedSubscriptionUpdate.contentDigest(original), ManagedSubscriptionUpdate.contentDigest("$first\n$second-updated"))
+    }
     private val profile = "vless://00000000-0000-4000-8000-000000000001@example.org:443#free"
     private fun decode(text: String): String = runCatching {
         Base64.getDecoder().decode(text).decodeToString()

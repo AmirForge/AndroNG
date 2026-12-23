@@ -1,0 +1,8 @@
+<resources>
+    <string name="converter_manual_select">Chọn giao thức thủ công</string>
+    <string name="converter_manual_title">Chọn giao thức</string>
+    <string name="converter_manual_description">Chọn trong tất cả biến thể giao thức. Sau khi chọn cấu hình hoặc gói đăng ký, giao thức sẽ được chuẩn bị và thêm vào my star.</string>
+    <string name="converter_loading_sources">Đang tải nguồn…</string>
+    <string name="converter_preparing">Đang chuẩn bị giao thức đã chọn…</string>
+    <string name="converter_prepare_failed">Không thể chuẩn bị giao thức này. Hãy kiểm tra kết nối rồi thử lại.</string>
+</resources>

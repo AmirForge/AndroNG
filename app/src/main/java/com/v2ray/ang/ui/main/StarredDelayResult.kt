@@ -28,6 +28,8 @@ import kotlin.math.sin
 internal fun StarredDelayResult(
     updated: Boolean = false,
     background: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val progress = rememberInfiniteTransition(label = "Delay result pulse").animateFloat(
         initialValue = 0f,
@@ -35,7 +37,11 @@ internal fun StarredDelayResult(
         animationSpec = infiniteRepeatable(tween(durationMillis = 1750, easing = LinearEasing)),
         label = "Delay result sparkles",
     )
-    val label = if (updated) null else stringResource(R.string.real_delay_test_passed)
+    val label = when {
+        compact -> stringResource(R.string.aether_endpoint_updated)
+        updated -> null
+        else -> stringResource(R.string.real_delay_test_passed)
+    }
     val lightCard = background.luminance() > 0.5f
     val sparkle = remember {
         Path().apply {
@@ -50,9 +56,9 @@ internal fun StarredDelayResult(
             close()
         }
     }
-    Canvas(Modifier.size(width = 39.dp, height = 16.dp).semantics { if (label != null) contentDescription = label }) {
+    Canvas(modifier.size(width = if (compact) 28.dp else 39.dp, height = 16.dp).semantics { if (label != null) contentDescription = label }) {
         val pink = Color(0xFFF8A6CF)
-        val middle = Offset(size.width * 0.58f, size.height * 0.52f)
+        val middle = Offset(size.width * (if (compact) 0.5f else 0.58f), size.height * 0.52f)
         val motion = progress.value
         val pulse = sin(motion * Math.PI).toFloat()
         val glow = pulse * pulse

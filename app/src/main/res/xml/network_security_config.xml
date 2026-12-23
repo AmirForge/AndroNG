@@ -10,7 +10,7 @@
     </base-config>
     <!-- The managed API must not trust user-installed interception certificates. -->
     <domain-config cleartextTrafficPermitted="false">
-        <domain includeSubdomains="false">v2meda-control.andro-meda.workers.dev</domain>
+        <domain includeSubdomains="false">controlpanel.my-andromeda.ir</domain>
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

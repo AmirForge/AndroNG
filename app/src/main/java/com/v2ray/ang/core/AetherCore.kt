@@ -34,6 +34,11 @@ data class AetherCore(
     val smartSelection: Boolean = false,
     val fastConnect: Boolean? = null,
     val skipInitialDataCheck: Boolean? = null,
+    val tcpReceiveBufferKiB: Int? = null,
+    val tcpSendBufferKiB: Int? = null,
+    val labOutrole: Boolean = false,
+    val labDirectH2: Boolean = false,
+    val labSkipOuterMask: Boolean = false,
 ) {
 
     /**
@@ -212,7 +217,9 @@ data class AetherCore(
                     )
                 )
             val alternatives = if (profile.aetherCommand.isNullOrBlank() && AetherScanner.endpointCount(profile) > 1) {
-                AetherScanner.candidates(profile).map { candidate ->
+                AetherScanner.candidates(profile).filter { candidate ->
+                    profile.aetherTransport != AetherTransport.HTTP3.type || candidate.transport != AetherTransport.HTTP2
+                }.map { candidate ->
                     val next = profile.copy()
                     candidate.transport?.let { next.aetherTransport = it.type }
                     if (AetherProtocol.fromString(profile.aetherProtocol).twoHops) {
@@ -234,6 +241,8 @@ data class AetherCore(
                 smartSelection = profile.aetherSmartSelection == true && alternatives.size > 1,
                 fastConnect = policy?.flag("configFastConnect"),
                 skipInitialDataCheck = policy?.flag("configSkipDataCheck"),
+                tcpReceiveBufferKiB = profile.aetherTcpReceiveBufferKiB,
+                tcpSendBufferKiB = profile.aetherTcpSendBufferKiB,
             )
         }
 
@@ -370,6 +379,7 @@ data class AetherExit(
      * ([TcpUserTimeoutRule.valueOf]), else null. The WARP keys page sets none.
      */
     val tcpUserTimeout: Int? = null,
+    val embeddedNode: ProfileItem? = null,
 ) {
 
     /**
@@ -380,7 +390,7 @@ data class AetherExit(
      */
     val key: String
         get() = digest(
-            (listOf(finalMask, dialMode, hops) + listOfNotNull(node, nodeContent, tcpUserTimeout?.let { "tcpUserTimeout=$it" }))
+            (listOf(finalMask, dialMode, hops) + listOfNotNull(node, nodeContent, embeddedNode?.let(::contentOf), tcpUserTimeout?.let { "tcpUserTimeout=$it" }))
                 .joinToString("\u0000") { it.orEmpty() }
         )
 
@@ -403,7 +413,8 @@ data class AetherExit(
          * and dialMode, and its tcpUserTimeout where the core connects out over TCP.
          */
         fun of(profile: ProfileItem): AetherExit =
-            profile.aetherExitNode.nullIfBlank()?.let { AetherExit(node = it.trim()) }
+            profile.aetherEmbeddedExitNode?.let { AetherExit(embeddedNode = it) }
+                ?: profile.aetherExitNode.nullIfBlank()?.let { AetherExit(node = it.trim()) }
                 ?: AetherExit(profile.finalMask.nullIfBlank(), profile.dialMode.nullIfBlank(), tcpUserTimeout = TcpUserTimeoutRule.valueOf(profile))
 
         /**

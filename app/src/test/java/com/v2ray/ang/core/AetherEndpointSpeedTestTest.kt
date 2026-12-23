@@ -5,10 +5,17 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.V2rayConfig.OutboundBean
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
+import com.v2ray.ang.util.HttpUtil
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class AetherEndpointSpeedTestTest {
@@ -21,9 +28,37 @@ class AetherEndpointSpeedTestTest {
         assertEquals(settings, AetherSpeedSettings.decode(settings.encode()))
         assertEquals("https://speed.cloudflare.com/__down?bytes=500000", AetherEndpointSpeedTest.testUrl("download", 500000))
         assertEquals("https://speed.cloudflare.com/__up?bytes=50000", AetherEndpointSpeedTest.testUrl("upload", 50000))
-        assertEquals(AppConfig.DELAY_TEST_URL_CLOUDFLARE, AetherEndpointSpeedTest.testUrl("ping"))
+        assertEquals(AppConfig.YOUTUBE_REACHABILITY_URL, AetherEndpointSpeedTest.testUrl("ping"))
         assertNull(settings.withValue(AetherSpeedSettings.Field.MASK, "[]"))
         assertNull(settings.withValue(AetherSpeedSettings.Field.PING_URL, "file:///data/example"))
+    }
+
+    @Test
+    fun `service probes require the expected status and an actual icon payload`() {
+        fun accepted(url: String, status: Int, type: String, body: String): Boolean =
+            Response.Builder().request(Request.Builder().url(url).build())
+                .code(status).message("test response").protocol(Protocol.HTTP_1_1)
+                .body(body.toResponseBody(type.toMediaType())).build().use {
+                    HttpUtil.acceptsReachabilityResponse(url, it)
+                }
+
+        val youtube = AppConfig.YOUTUBE_REACHABILITY_URL
+        val instagram = AppConfig.INSTAGRAM_REACHABILITY_URL
+        val traffic = AppConfig.DELAY_TEST_URL
+        val control = AppConfig.DELAY_TEST_URL_CLOUDFLARE
+        assertTrue(accepted(control, 204, "text/plain", ""))
+        assertFalse(accepted(control, 200, "text/html", "<html>"))
+        assertFalse(accepted(control, 302, "text/plain", ""))
+        assertTrue(accepted(traffic, 204, "text/plain", ""))
+        assertFalse(accepted(traffic, 200, "text/html", "<html>"))
+        assertFalse(accepted(traffic, 302, "text/plain", ""))
+        assertTrue(accepted(youtube, 204, "text/plain", ""))
+        assertFalse(accepted(youtube, 200, "text/html", "<html>"))
+        assertFalse(accepted(youtube, 302, "text/plain", ""))
+        assertTrue(accepted(instagram, 200, "image/x-icon", "icon bytes"))
+        assertFalse(accepted(instagram, 200, "text/html", "<html>"))
+        assertFalse(accepted(instagram, 200, "image/x-icon", ""))
+        assertFalse(accepted(instagram, 302, "image/x-icon", "icon bytes"))
     }
 
     @Test

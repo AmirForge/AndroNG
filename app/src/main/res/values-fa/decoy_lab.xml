@@ -1,0 +1,17 @@
+<resources>
+    <string name="decoy_lab_title">تستر آپلود Decoy222</string>
+    <string name="decoy_lab_help">هر جفت SNI:IPv4 را در یک خط وارد کن. برای تست اینترنت فعلی، وی‌پی‌ان را خاموش کن.</string>
+    <string name="decoy_lab_choose">یک کانفیگ VLESS WS TLS روی پورت ۴۴۳ انتخاب کن</string>
+    <string name="decoy_lab_domains">جفت‌های SNI:IPv4، هرکدام در یک خط</string>
+    <string name="decoy_lab_size">حجم آپلود (کیبی‌بایت)</string>
+    <string name="decoy_lab_progress">در حال تست %1$s</string>
+    <string name="decoy_lab_core_failed">هسته بالا نیامد</string>
+    <string name="decoy_lab_connection_failed">اتصال ناموفق</string>
+    <string name="decoy_lab_upload_failed">آپلود ناموفق</string>
+    <string name="decoy_lab_complete">متصل</string>
+    <string name="decoy_lab_delay">%1$d میلی‌ثانیه</string>
+    <string name="decoy_lab_rate">%1$.2f مگابیت‌برثانیه</string>
+    <string name="decoy_lab_input_error">جفت‌های معتبر SNI:IPv4 و حجم آپلود بین ۱ تا ۱۶۳۸۴ کیبی‌بایت وارد کن.</string>
+    <string name="decoy_lab_need_network">وی‌پی‌ان را خاموش کن و به وای‌فای یا اینترنت سیم‌کارت وصل شو.</string>
+    <string name="decoy_lab_run_error">تست متوقف شد. شبکه و کانفیگ انتخابی را بررسی کن.</string>
+</resources>

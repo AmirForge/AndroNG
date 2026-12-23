@@ -78,6 +78,7 @@ internal fun ProInfoSheet(
     usage: SubscriptionUsageInfo?,
     schedule: AetherRouteRefresh?,
     nextSubscriptionUpdateAt: Long?,
+    decoyUsage: com.v2ray.ang.handler.DecoyDailyUsage?,
     onDismiss: () -> Unit,
     onReport: () -> Unit,
 ) {
@@ -135,6 +136,22 @@ internal fun ProInfoSheet(
             when {
                 usage == null -> Text(stringResource(R.string.usage_no_data), color = colors.onSurfaceVariant)
                 !expired -> ProUsageCard(usage)
+            }
+            if (!expired && decoyUsage != null && decoyUsage.limit > 0) {
+                val numbers = java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 }
+                Text(
+                    stringResource(R.string.decoy_daily_usage,
+                        numbers.format(decoyUsage.used / 1e9), numbers.format(decoyUsage.limit / 1e9)),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { (decoyUsage.used.toDouble() / decoyUsage.limit).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (decoyUsage.reached) {
+                    Text(stringResource(R.string.decoy_daily_reached),
+                        style = MaterialTheme.typography.bodySmall, color = colors.error)
+                }
             }
             ProSchedule(schedule, nextSubscriptionUpdateAt)
             Button(

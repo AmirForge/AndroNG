@@ -1,7 +1,6 @@
 package com.v2ray.ang.core
 
 import android.content.Context
-import com.v2ray.ang.AppConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -26,11 +25,15 @@ internal object AetherMasqueSniRace {
     ): String? = probeNames(context, core, keys, names, minOf(budgetMs, maxBudgetMs), exhaustive = false).firstOrNull()?.first
 
     suspend fun scanAll(context: Context, core: AetherCore, keys: File, names: List<String>): List<Pair<String, Long>> =
-        probeNames(context, core, keys, names, 8_000L, exhaustive = true).sortedBy { it.second }
+        probeNames(context, core, keys, names, 15_000L, exhaustive = true).sortedBy { it.second }
 
     suspend fun selectFastest(context: Context, core: AetherCore, keys: File, names: List<String>, budgetMs: Long): String? =
         probeNames(context, core, keys, names, minOf(budgetMs, RANKING_BUDGET_MS), exhaustive = false, rank = true)
             .minByOrNull { it.second }?.first
+
+    suspend fun rankWithinBudget(context: Context, core: AetherCore, keys: File, names: List<String>, budgetMs: Long): List<String> =
+        probeNames(context, core, keys, names, budgetMs, exhaustive = false, rank = true)
+            .sortedBy { it.second }.map { it.first }
 
     private suspend fun probeNames(
         context: Context, core: AetherCore, keys: File, names: List<String>, budgetMs: Long, exhaustive: Boolean,
@@ -59,9 +62,9 @@ internal object AetherMasqueSniRace {
                             val ready = AetherDelayTester.awaitListening(port, output, deadline) {
                                 it.contains("tunnel ended") || it.contains("rescanning")
                             }
-                            if (!ready) null else AetherDelayTester.cancellableRequestDelay(
-                                port, AppConfig.DELAY_TEST_URL_CLOUDFLARE, deadline, firstSuccess = true,
-                            ).takeIf { it > 0L }
+                            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+                            if (!ready || remainingMs <= 0L) null
+                            else AetherEndpointSpeedTest.candidateHealth(port, remainingMs)
                         }
                     } finally {
                         synchronized(ports) { ports.remove(port) }

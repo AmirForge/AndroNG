@@ -7,10 +7,12 @@ import android.net.NetworkCapabilities
 import android.provider.Settings
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.core.AetherRouteRefresh.Companion.matchesEndpointFamily
+import com.v2ray.ang.core.AetherRouteRefresh.Companion.endpointScanFamily
 import com.v2ray.ang.dto.AetherEndpoint
 import com.v2ray.ang.enums.AetherIpVersion
 import com.v2ray.ang.enums.AetherProtocol
 import com.v2ray.ang.enums.AetherTransport
+import com.v2ray.ang.fmt.AetherFmt
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.util.LogUtil
 import java.security.MessageDigest
@@ -52,11 +54,32 @@ internal class AetherRouteHistory private constructor(context: Context, private 
         fun backupArguments(arguments: List<String>, candidates: List<AetherScanResult>, ipv6Only: Boolean): List<String>? {
             val current = candidateOf(arguments)
             return candidates.firstNotNullOfOrNull { candidate ->
-                if (!candidate.matchesEndpointFamily(ipv6Only)) return@firstNotNullOfOrNull null
+                if (!candidate.matchesEndpointFamily(endpointScanFamily(ipv6Only, AetherCoreManager.valueAfter(arguments, "--ip")))) return@firstNotNullOfOrNull null
                 val pinned = argumentsWithCandidate(arguments, candidate) ?: return@firstNotNullOfOrNull null
                 pinned.takeUnless { candidateOf(it) == current }
             }
         }
+
+        fun rememberedArguments(arguments: List<String>, candidates: List<AetherScanResult>, ipv6Only: Boolean): List<List<String>> =
+            candidates.mapNotNull { candidate ->
+                if (!candidate.matchesEndpointFamily(endpointScanFamily(ipv6Only, AetherCoreManager.valueAfter(arguments, "--ip")))) return@mapNotNull null
+                val pinned = argumentsWithCandidate(arguments, candidate) ?: return@mapNotNull null
+                val sni = candidate.masqueSni?.takeIf(AetherFmt::isMasqueSni)
+                if (sni != null && AetherCoreManager.protocolOf(pinned).overMasque)
+                    AetherMasqueSniRace.argumentsWithSni(pinned, sni) else pinned
+            }.distinct()
+
+        fun recoveryArguments(
+            arguments: List<String>, current: AetherScanResult, candidates: List<AetherScanResult>, ipv6Only: Boolean,
+        ): List<List<String>> =
+            rememberedArguments(arguments, candidates, ipv6Only).filter { command ->
+                val route = candidateOf(command)
+                route?.endpoint != current.endpoint || route?.innerHop != current.innerHop ||
+                    effectiveMasqueSni(command) != (current.masqueSni ?: AppConfig.AETHER_MASQUE_SNI)
+            }
+
+        private fun effectiveMasqueSni(arguments: List<String>): String =
+            AetherCoreManager.valueAfter(arguments, "--masque-sni") ?: AppConfig.AETHER_MASQUE_SNI
 
         private fun learnedRoutes(
             key: String, group: String, protocol: AetherProtocol, transport: AetherTransport,
@@ -73,6 +96,17 @@ internal class AetherRouteHistory private constructor(context: Context, private 
                     }
                 },
             )
+        }
+
+        fun restartBackupArguments(
+            arguments: List<String>, current: AetherScanResult?, candidates: List<AetherScanResult>, ipv6Only: Boolean,
+            enforcedSni: String? = null,
+        ): List<List<String>> {
+            // Compare and limit only after applying the SNI that will actually be dialed.
+            val effective = if (enforcedSni == null) candidates else candidates.map { it.copy(masqueSni = enforcedSni) }
+            val commands = if (current == null) rememberedArguments(arguments, effective, ipv6Only)
+                else recoveryArguments(arguments, current, effective, ipv6Only)
+            return commands.take(AetherRouteRefresh.MAX_LIVE_CANDIDATES)
         }
 
         /** Extracts only endpoint addresses. The rest of the command may contain profile-specific settings. */
@@ -171,6 +205,7 @@ internal class LearnedRoutes(
         val verifiedAt: Long,
         val latencyMs: Long,
         val failures: Int,
+        val sni: String? = null,
     )
 
     fun candidates(): List<AetherScanResult> {
@@ -178,7 +213,7 @@ internal class LearnedRoutes(
         return entries(read(), time).asSequence()
             .filter { it.group == group }
             .sortedWith(ranking(time))
-            .mapNotNull { AetherScanner.decode(it.route) }
+            .mapNotNull { entry -> AetherScanner.decode(entry.route)?.copy(masqueSni = entry.sni) }
             .take(MAX_ROUTES_PER_GROUP)
             .toList()
     }
@@ -186,23 +221,28 @@ internal class LearnedRoutes(
     fun recordSuccess(candidate: AetherScanResult, readyMs: Long) {
         if (readyMs <= 0) return
         val route = routeOf(candidate) ?: return
+        val sni = candidate.masqueSni?.takeIf { protocol.overMasque && AetherFmt.isMasqueSni(it) }
         val time = now()
         update { previous ->
             val entries = entries(previous, time)
-            val old = entries.find { it.group == group && it.route == route }
+            val old = entries.find { it.group == group && it.route == route && it.sni == sni }
             val latency = readyMs.coerceAtMost(MAX_LATENCY_MS)
             val mean = if (old == null) latency else (old.latencyMs + 2 * latency) / 3
-            write(entries.filterNot { it.group == group && it.route == route } + Entry(group, route, time, mean, 0), time)
+            write(entries.filterNot { it.group == group && it.route == route && it.sni == sni } +
+                Entry(group, route, time, mean, 0, sni), time)
         }
     }
 
     fun recordFailure(candidate: AetherScanResult) {
         val route = routeOf(candidate) ?: return
+        val sni = candidate.masqueSni?.takeIf(AetherFmt::isMasqueSni)
         val time = now()
         update { previous ->
             val entries = entries(previous, time)
             write(entries.map {
-                if (it.group == group && it.route == route) it.copy(failures = (it.failures + 1).coerceAtMost(MAX_FAILURES))
+                if (it.group == group && it.route == route && it.sni == sni) {
+                    it.copy(failures = (it.failures + 1).coerceAtMost(MAX_FAILURES))
+                }
                 else it
             }, time)
         }
@@ -221,19 +261,22 @@ internal class LearnedRoutes(
     }.thenByDescending { it.verifiedAt }
 
     private fun entries(value: String?, time: Long): List<Entry> = value.orEmpty().lineSequence().mapNotNull { row ->
-        val parts = row.split('\t', limit = 5)
-        if (parts.size != 5) return@mapNotNull null
+        val parts = row.split('\t', limit = 6)
+        if (parts.size !in 5..6) return@mapNotNull null
         val timestamp = parts[1].toLongOrNull()?.takeIf { time - it in 0..MAX_AGE_MS } ?: return@mapNotNull null
         val latency = parts[2].toLongOrNull()?.takeIf { it in 1..MAX_LATENCY_MS } ?: return@mapNotNull null
         val failures = parts[3].toIntOrNull()?.takeIf { it in 0..MAX_FAILURES } ?: return@mapNotNull null
-        Entry(parts[0], parts[4], timestamp, latency, failures)
+        Entry(parts[0], parts[4], timestamp, latency, failures, parts.getOrNull(5)?.takeIf(AetherFmt::isMasqueSni))
     }.toList()
 
     private fun write(entries: List<Entry>, time: Long): String = entries.groupBy(Entry::group).values
         .sortedByDescending { group -> group.maxOf(Entry::verifiedAt) }
         .take(MAX_GROUPS)
         .flatMap { it.sortedWith(ranking(time)).take(MAX_ROUTES_PER_GROUP) }
-        .joinToString("\n") { "${it.group}\t${it.verifiedAt}\t${it.latencyMs}\t${it.failures}\t${it.route}" }
+        .joinToString("\n") {
+            "${it.group}\t${it.verifiedAt}\t${it.latencyMs}\t${it.failures}\t${it.route}" +
+                (it.sni?.let { name -> "\t$name" } ?: "")
+        }
 
     private companion object {
         const val MAX_GROUPS = 32

@@ -7,7 +7,7 @@
         </trust-anchors>
     </base-config>
     <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">v2meda-control.andro-meda.workers.dev</domain>
+        <domain includeSubdomains="false">controlpanel.my-andromeda.ir</domain>
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

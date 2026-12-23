@@ -4,6 +4,12 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
 class MainImportMenuTest {
+    @Test
+    fun managedProWebSocketOffersOnlyDeleteInTheManagementMenu() {
+        assertEquals(listOf(ServerMenuAction.Delete), serverMenuActions(false, true, managedProWebSocket = true))
+        assertEquals(emptyList<ServerMenuAction>(), serverMenuActions(false, false, managedProWebSocket = true))
+    }
+
 
     @Test
     fun regularShareMenuContainsOnlyShareActions() {

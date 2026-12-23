@@ -1,0 +1,8 @@
+<resources>
+    <string name="converter_manual_select">اختيار البروتوكول يدوياً</string>
+    <string name="converter_manual_title">اختيار بروتوكول</string>
+    <string name="converter_manual_description">اختر من جميع أنواع البروتوكولات. بعد اختيار ملف إعداد أو اشتراك، سيُجهّز البروتوكول ويُضاف إلى my star.</string>
+    <string name="converter_loading_sources">جارٍ تحميل المصادر…</string>
+    <string name="converter_preparing">جارٍ تجهيز البروتوكول المحدد…</string>
+    <string name="converter_prepare_failed">تعذّر تجهيز هذا البروتوكول. تحقّق من الاتصال وحاول مجدداً.</string>
+</resources>

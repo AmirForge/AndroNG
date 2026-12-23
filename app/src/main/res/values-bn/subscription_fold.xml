@@ -1,0 +1,7 @@
+<resources>
+    <string name="fold_main">মূল</string>
+    <string name="fold_hamrah">হামরাহ</string>
+    <string name="fold_irancell">ইরানসেল</string>
+    <string name="fold_expand">প্রসারিত করুন</string>
+    <string name="fold_collapse">সংকুচিত করুন</string>
+</resources>

@@ -30,20 +30,32 @@ object HttpUtil {
     private const val CONNECTION_TEST_ADDRESS_MAX_BYTES = 8_192L
 
     /** Measures the first usable response through the active local proxy. */
-    internal suspend fun measureLocalProxyDelay(request: UrlContentRequest): Long {
+    internal suspend fun measureLocalProxyDelay(request: UrlContentRequest, strict: Boolean = false): Long {
         val url = request.url?.toHttpUrlOrNull() ?: return -1L
         require(request.httpPort in 1..65535)
-        val client = connectionTestClient(request, followRedirects = true)
+        val client = connectionTestClient(request, followRedirects = !strict)
         val call = client.newCall(Request.Builder().url(url).get().build())
         val started = System.nanoTime()
         return call.awaitConnectionTestResponse(-1L) { response ->
             val isConnectivityProbe = url.encodedPath.endsWith("/generate_204")
-            if (response.code == 204 || (!isConnectivityProbe && response.code == 200)) {
+            val passed = if (strict) acceptsReachabilityResponse(url.toString(), response)
+                else response.code == 204 || (!isConnectivityProbe && response.code == 200)
+            if (passed) {
                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started).coerceAtLeast(1L)
             } else {
                 -1L
             }
         }
+    }
+
+    internal fun acceptsReachabilityResponse(url: String, response: Response): Boolean = when (url) {
+        AppConfig.YOUTUBE_REACHABILITY_URL, AppConfig.DELAY_TEST_URL,
+        AppConfig.DELAY_TEST_URL_CLOUDFLARE -> response.code == 204
+        AppConfig.INSTAGRAM_REACHABILITY_URL ->
+            response.code == 200 && response.body?.let {
+                it.contentType()?.type == "image" && it.source().request(1L)
+            } == true
+        else -> false
     }
 
     internal data class ConnectionTestAddressResponse(val content: String, val delayMillis: Long)
@@ -68,7 +80,7 @@ object HttpUtil {
         }
     }
 
-    private fun connectionTestClient(
+    internal fun connectionTestClient(
         request: UrlContentRequest,
         followRedirects: Boolean,
     ): OkHttpClient = buildOkHttpClient(
@@ -311,6 +323,15 @@ object HttpUtil {
                 Utils.decodeURIComponent(if (colon >= 0) userInfo.substring(colon + 1) else "")
             }.getOrDefault(if (colon >= 0) userInfo.substring(colon + 1) else "")
             requestBuilder.header("Authorization", Credentials.basic(user, pass))
+        }
+    }
+
+    internal suspend fun checkHealUplink(network: android.net.Network): Boolean {
+        val base = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            .retryOnConnectionFailure(false).callTimeout(2500, TimeUnit.MILLISECONDS).build()
+        val request = Request.Builder().url(AppConfig.DELAY_TEST_URL_CLOUDFLARE).build()
+        return onDirectNetwork(base, network).newCall(request).awaitConnectionTestResponse(false) {
+            it.code == 204
         }
     }
 

@@ -1,0 +1,7 @@
+<resources>
+    <string name="fold_main">اصلی</string>
+    <string name="fold_hamrah">همراه</string>
+    <string name="fold_irancell">ایرانسل</string>
+    <string name="fold_expand">باز کردن</string>
+    <string name="fold_collapse">جمع کردن</string>
+</resources>

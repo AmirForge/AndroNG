@@ -1,5 +1,6 @@
 package com.v2ray.ang.ui.main
 
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.core.AetherIdentity
 import com.v2ray.ang.core.AetherKey
@@ -145,6 +146,44 @@ class QuickAetherProfileTest {
     }
 
     @Test
+    fun `embedded exit node imports without provisioning or scanning`() = runTest {
+        val exit = ProfileItem.create(EConfigType.VLESS).copy(remarks = "Sweden", server = "example.org", serverPort = "443")
+        val profile = ProfileItem.create(EConfigType.AETHER).copy(
+            remarks = "H3 via Sweden",
+            aetherProtocol = "masque",
+            aetherTransport = "h3",
+            aetherEmbeddedExitNode = exit,
+        )
+        val stored = mutableListOf<ProfileItem>()
+        val importer = QuickAetherProfile(keys, editor, profiles, { stored += it; true })
+        val copied = AetherSetupLink.encode(profile, null)
+        val plain = EConfigType.AETHER.protocolScheme + AetherFmt.toUri(profile)
+        val wrappedPlain = AetherSetupLink.wrapProfile(plain)
+        for (link in listOf(copied, plain, wrappedPlain)) {
+            assertEquals(listOf(link), AetherSetupLink.splitImport(link).first)
+            assertEquals(QuickAetherProfile.ImportResult(1), importer.importLinks(listOf(link)) {})
+        }
+        assertTrue(stored.all { it.aetherEmbeddedExitNode == exit && it.aetherTransport == "h3" && it.aetherSetupPending == true })
+        verifyNoInteractions(keys, editor)
+    }
+
+    @Test
+    fun `subscription refresh stages embedded exit and outrole before runtime validation`() = runTest {
+        val exit = ProfileItem.create(EConfigType.VLESS).copy(remarks = "Exit", server = "exit.example", serverPort = "443")
+        val outrole = ProfileItem.create(EConfigType.VLESS).copy(remarks = "OutRule", server = "out.example", serverPort = "443")
+        val profile = ProfileItem.create(EConfigType.AETHER).copy(aetherEmbeddedExitNode = exit)
+        val stored = mutableListOf<ProfileItem>()
+        val importer = QuickAetherProfile(keys, editor, profiles, storeImported = { stored.add(it) },
+            validateOutrole = { error("Runtime validation belongs to connection") })
+
+        assertTrue(importer.stageSubscriptionLinks(listOf(AetherSetupLink.encode(profile, outrole)), "test", emptyList()))
+        assertEquals(exit, stored.single().aetherEmbeddedExitNode)
+        assertEquals(outrole.copy(subscriptionId = "", addedTime = 0L, description = null), stored.single().aetherEmbeddedOutrole)
+        assertTrue(stored.single().aetherSetupPending == true)
+        verifyNoInteractions(keys, editor)
+    }
+
+    @Test
     fun `copied link retains Outrole and imports only after renewal and a fresh scan`() = runTest {
         val aether = ProfileItem.create(EConfigType.AETHER).apply {
             remarks = "My WARP + test"
@@ -202,7 +241,8 @@ class QuickAetherProfileTest {
         val prepared = stored.single()
         val importedOutrole = prepared.aetherEmbeddedOutrole
         assertNull(prepared.aetherOutrole)
-        val (resolved, problem) = CoreConfigContextBuilder.resolveAetherOutrole(ProfileEntry("aether", prepared)) { _, _ ->
+        val managedProfile = prepared.copy(subscriptionId = AppConfig.PRO_SUBSCRIPTION_ID)
+        val (resolved, problem) = CoreConfigContextBuilder.resolveAetherOutrole(ProfileEntry("aether", managedProfile)) { _, _ ->
             error("Embedded Outroles must not read the server list")
         }
         assertNull(problem)
@@ -752,6 +792,55 @@ class QuickAetherProfileTest {
         assertEquals(1, scans)
         assertEquals(listOf("a", "b", "c"), result.guids)
         assertNull(result.error)
+    }
+
+    @Test
+    fun `verified prioritizes profiles with an exit node over direct groups`() = runTest {
+        val profile = ProfileItem.create(EConfigType.AETHER).copy(aetherProtocol = "masque", aetherTransport = "h2")
+        val withExit = profile.copy(aetherExitNode = "Exit")
+        whenever(profiles.loadProfile("direct")).thenReturn(profile)
+        whenever(profiles.loadProfile("exit")).thenReturn(withExit)
+        var scanned = 0
+        val scanner = object : AetherEditorSource by editor {
+            override fun radarBudgetMs(profile: ProfileItem, verified: Boolean): Long = 60_000
+            override suspend fun scanFromRadar(
+                profile: ProfileItem, verified: Boolean, ipv6Only: Boolean, budgetMs: Long,
+            ): AetherScanResult {
+                assertEquals("Exit", profile.aetherExitNode)
+                scanned++
+                return checkNotNull(AetherScanner.decode("h2@192.0.2.3:443"))
+            }
+        }
+        val refresh = QuickAetherProfile(keys, scanner, profiles, storeBatchRefreshed = { true })
+        assertEquals(listOf("exit"), refresh.refreshAll(listOf("direct", "exit"), AetherScanMode.IRONCLAD) {}.guids)
+        assertEquals(1, scanned)
+    }
+
+    @Test
+    fun `verified retries only unchanged cards after a concurrent edit without switching twice`() = runTest {
+        val profile = ProfileItem.create(EConfigType.AETHER).copy(aetherProtocol = "masque", aetherTransport = "h2")
+        whenever(profiles.loadProfile("a")).thenReturn(profile)
+        whenever(profiles.loadProfile("b")).thenReturn(profile, profile, profile.copy(remarks = "edited"))
+        val scanner = object : AetherEditorSource by editor {
+            override fun radarBudgetMs(profile: ProfileItem, verified: Boolean): Long = 60_000
+            override suspend fun scanVerifiedFromRadar(
+                profile: ProfileItem, verified: Boolean, ipv6Only: Boolean, budgetMs: Long,
+            ) = checkNotNull(com.v2ray.ang.core.AetherScanner.decode("h2@192.0.2.3:443"))
+        }
+        var switches = 0
+        val writes = mutableListOf<Set<String>>()
+        val refresh = QuickAetherProfile(keys, scanner, profiles, storeBatchRefreshed = { updates ->
+            writes.add(updates.keys)
+            writes.size == 2
+        })
+        val result = refresh.refreshManagedRadar(listOf("a", "b"), AetherScanMode.IRONCLAD, false) { _, _ ->
+            switches++
+            true
+        }
+        assertEquals(1, switches)
+        assertEquals(listOf(setOf("a", "b"), setOf("a")), writes)
+        assertEquals(listOf("a"), result.guids)
+        assertEquals(listOf("b"), result.failedGuids)
     }
 
     @Test

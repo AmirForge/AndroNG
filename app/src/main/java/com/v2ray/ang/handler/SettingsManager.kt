@@ -39,6 +39,9 @@ object SettingsManager {
     private var runtimeSocksPort: Int? = null
 
     fun initApp(context: Context) {
+        if (!MmkvManager.resetSettingsDefaultsForUpgrade()) {
+            LogUtil.w(AppConfig.TAG, "Could not apply the Settings defaults migration")
+        }
         ensureDefaultSettings()
         if (BuildConfig.DEBUG && !MmkvManager.applyDebugVpnSettings()) {
             LogUtil.w(AppConfig.TAG, "Could not apply the debug VPN settings")
@@ -523,8 +526,7 @@ object SettingsManager {
      * @return True if HEV TUN is used, false otherwise.
      */
     fun isUsingHevTun(): Boolean {
-        // v2meda: Xray-core's own TUN is the default
-        return MmkvManager.decodeSettingsBool(AppConfig.PREF_USE_HEV_TUNNEL, false)
+        return HevTunnelPolicy.usesHev()
     }
 
     /**

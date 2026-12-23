@@ -279,7 +279,7 @@ private fun UsageBars(report: SubscriptionUsageReport, hourly: Boolean, modifier
         }
     }
     val windows = remember(values) { usageWindows(values) }
-
+    
     val ceiling = remember(values) {
         usageChartCeiling(values.filterNotNull().maxOrNull() ?: 0L)
     }

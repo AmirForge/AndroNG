@@ -1,0 +1,8 @@
+<resources>
+    <string name="fold_main">Main</string>
+    <string name="fold_hamrah">Hamrah</string>
+    <string name="fold_irancell">Irancell</string>
+    <string name="fold_expand">Expand</string>
+    <string name="fold_collapse">Collapse</string>
+    <string name="fold_free" translatable="false">Free</string>
+</resources>

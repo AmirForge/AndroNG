@@ -2,7 +2,6 @@ package com.v2ray.ang.ui.settings
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.viewModels
@@ -17,7 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,10 +37,10 @@ import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.MmkvManager.rememberMmkvBool
 import com.v2ray.ang.handler.MmkvManager.rememberMmkvString
+import com.v2ray.ang.core.InstagramDiagnostics
 import com.v2ray.ang.core.AetherSpeedSettings
 import com.v2ray.ang.ui.compose.AetherSpeedCycleControls
 import com.v2ray.ang.ui.compose.AetherSpeedDebugAccess
-import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.root.RootManager
 import com.v2ray.ang.ui.base.BaseComponentActivity
 import com.v2ray.ang.ui.compose.AppTopBar
@@ -52,7 +50,6 @@ import com.v2ray.ang.ui.compose.SettingsEditItem
 import com.v2ray.ang.ui.compose.SettingsListItem
 import com.v2ray.ang.ui.compose.SettingsMenuItem
 import com.v2ray.ang.ui.compose.SettingsSwitchItem
-import com.v2ray.ang.ui.compose.ThemeManager
 import com.v2ray.ang.ui.compose.verticalScrollbar
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.launch
@@ -66,6 +63,7 @@ class SettingsActivity : BaseComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 viewModel.refreshSystemVpnSettingsAvailability()
+                viewModel.refreshAutomaticUpload()
             }
         }
     }
@@ -107,6 +105,7 @@ fun SettingsScreen(
     val systemVpnSettingsAvailable by viewModel.systemVpnSettingsAvailable.collectAsStateWithLifecycle()
     val aetherListenPort by viewModel.aetherListenPort.collectAsStateWithLifecycle()
     val endpointSpeed by viewModel.endpointSpeedSettings.collectAsStateWithLifecycle()
+    val automaticUpload by viewModel.automaticUpload.collectAsStateWithLifecycle()
     val speedDebugUnlocked by AetherSpeedDebugAccess.unlocked.collectAsStateWithLifecycle()
     var uiSettingsExpanded by rememberSaveable { mutableStateOf(true) }
     var vpnSettingsExpanded by rememberSaveable { mutableStateOf(true) }
@@ -128,7 +127,16 @@ fun SettingsScreen(
     var vpnUploadLimit by rememberMmkvString(AppConfig.PREF_VPN_UPLOAD_LIMIT_MBPS, "0")
 
     var mux by rememberMmkvBool(AppConfig.PREF_MUX_ENABLED, AppConfig.DEFAULT_MUX_ENABLED)
+    var relayCloseOld by rememberMmkvBool(InstagramDiagnostics.RELAY_CLOSE_OLD, true)
+    var autoHealTrigger by rememberMmkvBool(InstagramDiagnostics.AUTO_HEAL_TRIGGER, true)
+    var healLadder by rememberMmkvBool(InstagramDiagnostics.HEAL_LADDER, true)
     var aetherFastConnect by rememberMmkvBool(AppConfig.PREF_AETHER_FAST_CONNECT, AppConfig.DEFAULT_AETHER_FAST_CONNECT)
+    var aetherH2IncrementalSend by rememberMmkvBool(
+        AppConfig.PREF_AETHER_H2_INCREMENTAL_SEND, AppConfig.DEFAULT_AETHER_H2_INCREMENTAL_SEND,
+    )
+    var aetherH2RetainPackets by rememberMmkvBool(
+        AppConfig.PREF_AETHER_H2_RETAIN_PACKETS, AppConfig.DEFAULT_AETHER_H2_RETAIN_PACKETS,
+    )
     var muxConcurrency by rememberMmkvString(AppConfig.PREF_MUX_CONCURRENCY, "8")
     var muxXudpConcurrency by rememberMmkvString(AppConfig.PREF_MUX_XUDP_CONCURRENCY, AppConfig.DEFAULT_MUX_XUDP_CONCURRENCY)
     var muxXudpQuic by rememberMmkvString(AppConfig.PREF_MUX_XUDP_QUIC, "reject")
@@ -145,7 +153,10 @@ fun SettingsScreen(
 
     var hevTunLogLevel by rememberMmkvString(AppConfig.PREF_HEV_TUNNEL_LOGLEVEL, AppConfig.DEFAULT_HEV_TUNNEL_LOGLEVEL)
     var hevTunRwTimeout by rememberMmkvString(AppConfig.PREF_HEV_TUNNEL_RW_TIMEOUT, "")
-    var useHevTun by rememberMmkvBool(AppConfig.PREF_USE_HEV_TUNNEL, false)
+    var hevMode by rememberMmkvString(
+        com.v2ray.ang.handler.HevTunnelPolicy.MODE, com.v2ray.ang.handler.HevTunnelPolicy.defaultMode(),
+    )
+    val useHevTun = com.v2ray.ang.handler.HevTunnelPolicy.usesHev(hevMode)
 
     var enableLocalProxy by rememberMmkvBool(AppConfig.PREF_ENABLE_LOCAL_PROXY, true)
     var socksPort by rememberMmkvString(AppConfig.PREF_SOCKS_PORT, "")
@@ -157,14 +168,11 @@ fun SettingsScreen(
 
     var speedEnabled by rememberMmkvBool(AppConfig.PREF_SPEED_ENABLED, false)
     var confirmRemove by rememberMmkvBool(AppConfig.PREF_CONFIRM_REMOVE, false)
-    var doubleColumnDisplay by rememberMmkvBool(AppConfig.PREF_DOUBLE_COLUMN_DISPLAY, false)
-    var groupAllDisplay by rememberMmkvBool(AppConfig.PREF_GROUP_ALL_DISPLAY, false)
     var language by remember {
         mutableStateOf(
             MmkvManager.decodeSettingsString(AppConfig.PREF_LANGUAGE, "auto") ?: "auto"
         )
     }
-    var dynamicColor by rememberMmkvBool(AppConfig.PREF_DYNAMIC_COLOR, ThemeManager.DEFAULT_DYNAMIC_COLOR)
 
     var ipv6Enabled by rememberMmkvBool(AppConfig.PREF_IPV6_ENABLED, AppConfig.DEFAULT_IPV6_ENABLED)
     var preferIpv6 by rememberMmkvBool(AppConfig.PREF_PREFER_IPV6, false)
@@ -187,14 +195,6 @@ fun SettingsScreen(
     val localProxyForced = hevTunEnabled || enableRootMode || lanSharing
     val effectiveLocalProxy = enableLocalProxy || localProxyForced
     val muxXudpConcurrencyInt = muxXudpConcurrency.toIntOrNull() ?: AppConfig.DEFAULT_MUX_XUDP_CONCURRENCY.toInt()
-
-    val dynamicColorSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    LaunchedEffect(dynamicColorSupported) {
-        if (!dynamicColorSupported && dynamicColor) {
-            dynamicColor = false
-            ThemeManager.setDynamicColorEnabled(false)
-        }
-    }
 
     val languageEntries = stringArrayResource(R.array.language_select).toList()
     val languageValues = stringArrayResource(R.array.language_select_value).toList()
@@ -249,34 +249,6 @@ fun SettingsScreen(
                     summary = stringResource(R.string.summary_pref_confirm_remove),
                     checked = confirmRemove,
                     onCheckedChange = { confirmRemove = it }
-                )
-                SettingsSwitchItem(
-                    title = stringResource(R.string.title_pref_double_column_display),
-                    summary = stringResource(R.string.summary_pref_double_column_display),
-                    checked = doubleColumnDisplay,
-                    onCheckedChange = {
-                        doubleColumnDisplay = it
-                        SettingsChangeManager.makeSetupGroupTab()
-                    }
-                )
-                SettingsSwitchItem(
-                    title = stringResource(R.string.title_pref_group_all_display),
-                    summary = stringResource(R.string.summary_pref_group_all_display),
-                    checked = groupAllDisplay,
-                    onCheckedChange = {
-                        groupAllDisplay = it
-                        SettingsChangeManager.makeSetupGroupTab()
-                    }
-                )
-                SettingsSwitchItem(
-                    title = stringResource(R.string.title_pref_dynamic_color),
-                    summary = stringResource(R.string.summary_pref_dynamic_color),
-                    checked = dynamicColor,
-                    enabled = dynamicColorSupported,
-                    onCheckedChange = {
-                        dynamicColor = it
-                        ThemeManager.setDynamicColorEnabled(it)
-                    }
                 )
                 SettingsListItem(
                     title = stringResource(R.string.title_language),
@@ -381,17 +353,19 @@ fun SettingsScreen(
                         }
                     }
                 )
-                SettingsSwitchItem(
+                SettingsListItem(
                     title = stringResource(R.string.title_pref_use_hev_tunnel),
-                    summary = stringResource(R.string.summary_pref_use_hev_tunnel),
-                    checked = useHevTun,
+                    entries = listOf(stringResource(R.string.hev_mode_auto), stringResource(R.string.hev_mode_on),
+                        stringResource(R.string.hev_mode_off)),
+                    values = listOf("auto", "on", "off"),
+                    selectedValue = hevMode,
                     enabled = isVpn,
-                    onCheckedChange = {
-                        useHevTun = it
-                        if (it && !enableLocalProxy) {
+                    onSelected = { selected ->
+                        hevMode = selected
+                        if (com.v2ray.ang.handler.HevTunnelPolicy.usesHev(selected) && !enableLocalProxy) {
                             enableLocalProxy = true
                         }
-                    }
+                    },
                 )
                 SettingsListItem(
                     title = stringResource(R.string.title_pref_hev_tunnel_loglevel),
@@ -490,11 +464,46 @@ fun SettingsScreen(
                     keyboardNumber = true,
                     onValueChanged = viewModel::setAetherListenPort
                 )
+                automaticUpload?.let { enabled ->
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.title_pref_highest_upload_auto),
+                        summary = stringResource(R.string.summary_pref_highest_upload_auto),
+                        checked = enabled,
+                        onCheckedChange = viewModel::setAutomaticUpload,
+                    )
+                }
                 SettingsSwitchItem(
                     title = stringResource(R.string.title_pref_aether_fast_connect),
                     summary = stringResource(R.string.summary_pref_aether_fast_connect),
                     checked = aetherFastConnect,
                     onCheckedChange = { aetherFastConnect = it }
+                )
+                SettingsSwitchItem(
+                    title = stringResource(R.string.outrole_lab_h2_incremental),
+                    summary = stringResource(R.string.summary_pref_aether_h2_incremental_send),
+                    checked = aetherH2IncrementalSend,
+                    onCheckedChange = { aetherH2IncrementalSend = it }
+                )
+                SettingsSwitchItem(
+                    title = stringResource(R.string.outrole_lab_retain_packets),
+                    summary = stringResource(R.string.summary_pref_aether_h2_retain_packets),
+                    checked = aetherH2RetainPackets,
+                    onCheckedChange = { aetherH2RetainPackets = it }
+                )
+                SettingsSwitchItem(
+                    title = stringResource(R.string.title_pref_relay_close_old),
+                    checked = relayCloseOld,
+                    onCheckedChange = { relayCloseOld = it }
+                )
+                SettingsSwitchItem(
+                    title = stringResource(R.string.title_pref_auto_heal_trigger),
+                    checked = autoHealTrigger,
+                    onCheckedChange = { autoHealTrigger = it }
+                )
+                SettingsSwitchItem(
+                    title = stringResource(R.string.title_pref_heal_ladder),
+                    checked = healLadder,
+                    onCheckedChange = { healLadder = it }
                 )
                 CollapsiblePreferenceGroupHeader(
                     title = stringResource(R.string.aether_speed_title),

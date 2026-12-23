@@ -1,0 +1,8 @@
+<resources>
+    <string name="converter_manual_select">Choose protocol manually</string>
+    <string name="converter_manual_title">Choose a protocol</string>
+    <string name="converter_manual_description">Choose from all protocol variants. After you select a config or subscription, the selected protocol will be prepared and added to my star.</string>
+    <string name="converter_loading_sources">Loading sources…</string>
+    <string name="converter_preparing">Preparing selected protocol…</string>
+    <string name="converter_prepare_failed">Could not prepare this protocol. Check your connection and try again.</string>
+</resources>

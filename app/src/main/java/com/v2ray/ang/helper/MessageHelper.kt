@@ -21,9 +21,12 @@ object MessageHelper {
     const val SOAR_COMMAND = "com.v2ray.ang.SOAR_COMMAND"
     const val SOAR_STATE = "com.v2ray.ang.SOAR_STATE"
 
-    fun startSoar(context: Context) {
-        ContextCompat.startForegroundService(context,
-            Intent(context, com.v2ray.ang.service.SoarVpnService::class.java).setAction("connect"))
+    internal const val EXTRA_SOAR_PROFILE_ID = "soarProfileId"
+
+    fun startSoar(context: Context, profileId: String? = null) {
+        val intent = Intent(context, com.v2ray.ang.service.SoarVpnService::class.java).setAction("connect")
+        if (profileId != null) intent.putExtra(EXTRA_SOAR_PROFILE_ID, profileId)
+        ContextCompat.startForegroundService(context, intent)
     }
 
     fun sendSoarCommand(context: Context, command: String) {

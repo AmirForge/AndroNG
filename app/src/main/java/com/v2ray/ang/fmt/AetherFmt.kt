@@ -12,6 +12,7 @@ import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.AetherFingerprint
 import com.v2ray.ang.enums.AetherIpVersion
 import com.v2ray.ang.enums.AetherObfuscation
+import com.v2ray.ang.enums.AetherOpener
 import com.v2ray.ang.enums.AetherProtocol
 import com.v2ray.ang.enums.AetherPsiphon
 import com.v2ray.ang.enums.AetherPsiphonCdnSet
@@ -70,8 +71,9 @@ object AetherFmt : FmtBase() {
         config.remarks = Utils.decodeURIComponent(uri.fragment.orEmpty()).ifEmpty { "Aether" }
         config.aetherProtocol = protocol.type
         config.aetherTransport = AetherTransport.fromString(queryParam["transport"]).type
+        config.aetherOpener = AetherOpener.fromString(queryParam["opener"]).type
         // A name the core would not take is left out; the profile then follows the default.
-        config.aetherMasqueSni = queryParam["sni"]?.trim()?.takeIf { protocol.overMasque && isMasqueSni(it) }
+        config.aetherMasqueSni = queryParam["sni"]?.takeIf { protocol.overMasque }?.let(::normalizeMasqueSniList)
         config.aetherScanMode = AetherScanMode.fromString(queryParam["scan"]).type
         config.aetherSmartSelection = queryParam["smart_selection"]?.let { it == "1" || it == "true" }
         config.aetherEndpointCount = queryParam["endpoint_count"]?.toIntOrNull()?.takeIf { it in 1..50 }
@@ -105,6 +107,14 @@ object AetherFmt : FmtBase() {
         config.aetherTorBridgeLines = queryParam["bridges"]?.split(';')?.joinToString("\n")
         config.aetherTorRelays = queryParam["tor_relays"]?.let { AetherTorRelays.fromString(it).type }
         // The exit-node's, under the names the link of an ordinary profile gives its own outbound's.
+        config.aetherEmbeddedExitNode = queryParam["exitNode"]?.let { payload ->
+            require(payload.length in 1..131072)
+            val json = String(java.util.Base64.getUrlDecoder().decode(payload), Charsets.UTF_8)
+            val profile = requireNotNull(com.v2ray.ang.util.JsonUtil.fromJson(json, ProfileItem::class.java))
+            require(com.v2ray.ang.core.AetherExit.takesAsNode(profile))
+            require(profile.aetherEmbeddedExitNode == null && profile.aetherEmbeddedOutrole == null)
+            profile
+        }
         config.finalMask = queryParam["fm"]
         config.dialMode = queryParam["dialMode"]
         config.tcpUserTimeout = TcpUserTimeoutRule.parse(queryParam["tut"])
@@ -149,8 +159,10 @@ object AetherFmt : FmtBase() {
         config.aetherExitLoc?.takeIf { it.isNotBlank() }?.let { query["exit_loc"] = it }
         if (protocol.overMasque) {
             query["transport"] = AetherTransport.fromString(config.aetherTransport).type
+            AetherOpener.fromString(config.aetherOpener).takeUnless { it == AetherOpener.AUTO }
+                ?.let { query["opener"] = it.type }
             // The default needs no word, and a name the core would not take goes nowhere.
-            config.aetherMasqueSni?.trim()?.takeIf { it != AppConfig.AETHER_MASQUE_SNI && isMasqueSni(it) }
+            config.aetherMasqueSni?.let(::normalizeMasqueSniList)?.takeUnless { it == AppConfig.AETHER_MASQUE_SNI }
                 ?.let { query["sni"] = it }
             config.aetherFragment?.let { query["fragment"] = if (it) "1" else "0" }
             if (config.aetherFragment == true) {
@@ -192,6 +204,10 @@ object AetherFmt : FmtBase() {
             query["tor_relays"] = AetherTorRelays.fromString(config.aetherTorRelays).type
             // Bridge lines never hold a semicolon: the core itself separates them with one.
             bridgeLines(config.aetherTorBridgeLines).takeIf { it.isNotEmpty() }?.let { query["bridges"] = it.joinToString(";") }
+        }
+        config.aetherEmbeddedExitNode?.let {
+            query["exitNode"] = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(com.v2ray.ang.util.JsonUtil.toJson(it).toByteArray(Charsets.UTF_8))
         }
         config.finalMask?.takeIf { it.isNotBlank() }?.let { query["fm"] = it }
         config.dialMode?.takeIf { it.isNotBlank() }?.let { query["dialMode"] = it }
@@ -374,10 +390,10 @@ object AetherFmt : FmtBase() {
         val inUse = AetherProtocol.fromString(config.aetherProtocol).overMasque &&
             AetherPsiphon.fromString(config.aetherPsiphon) != AetherPsiphon.ONLY &&
             AetherTor.fromString(config.aetherTor) != AetherTor.ONLY
-        if (inUse && (name.isNotEmpty() && !isMasqueSni(name) || userName.isNotEmpty() && !isMasqueSni(userName))) {
+        if (inUse && (name.isNotEmpty() && normalizeMasqueSniList(name) == null || userName.isNotEmpty() && !isMasqueSni(userName))) {
             return Problem.INVALID_MASQUE_SNI
         }
-        config.aetherMasqueSni = name.takeUnless { it.isEmpty() || it == AppConfig.AETHER_MASQUE_SNI }
+        config.aetherMasqueSni = normalizeMasqueSniList(name)?.takeUnless { it == AppConfig.AETHER_MASQUE_SNI }
         config.aetherUserMasqueSni = userName.takeIf(String::isNotEmpty)
         if (config.aetherUserMasqueSni == null) config.aetherUserMasqueSniRevision = null
         return null
@@ -392,6 +408,13 @@ object AetherFmt : FmtBase() {
     internal fun isMasqueSni(value: String): Boolean {
         val name = value.removeSuffix(".")
         return !name.endsWith('.') && !CoreOutboundBuilder.isNetipAddress(name) && isEchDomain(name)
+    }
+
+    internal fun normalizeMasqueSniList(value: String): String? {
+        val names = value.split(',').map(String::trim).distinct()
+        if (names.size !in 1..32 || names.any { it.isEmpty() || !isMasqueSni(it) }) return null
+        if (names.size > 1 && names.any { it.equals("auto", ignoreCase = true) }) return null
+        return names.joinToString(",")
     }
 
     private fun normalizePsiphon(config: ProfileItem): Problem? {

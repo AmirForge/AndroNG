@@ -9,10 +9,20 @@ private val Ipv6 = Regex(
 private val Host = Regex("""(?i)(?<![\w.-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]+)(?::[0-9]{1,5})?(?![\w-])""")
 private const val HiddenAddress = "[redacted]"
 private val LogcatPrefix = Regex("""^\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+ [VDIWEAF]/[^\r\n(]+\(\s*\d+\):\s*""")
+private val InstagramHost = Regex("""(?i)(?<![\w.-])(?:[a-z0-9-]+\.)*(instagram\.com|cdninstagram\.com|fbcdn\.net)(?![\w.-])""")
 
-internal fun redactLogAddresses(line: String): String {
+internal fun redactLogAddresses(line: String, annotateInstagram: Boolean = false): String {
     val prefix = LogcatPrefix.find(line)?.value.orEmpty()
-    val withoutUrls = Url.replace(line.substring(prefix.length), HiddenAddress)
+    val message = line.substring(prefix.length)
+    val target = if (annotateInstagram && "/GoLog" in prefix) {
+        when (InstagramHost.find(message)?.groupValues?.get(1)?.lowercase()) {
+            "instagram.com" -> "instagram"
+            "cdninstagram.com" -> "instagram_cdn"
+            "fbcdn.net" -> "meta_cdn"
+            else -> null
+        }
+    } else null
+    val withoutUrls = Url.replace(message, HiddenAddress)
     val withoutIps = Ipv4.replace(Ipv6.replace(withoutUrls, HiddenAddress), HiddenAddress)
-    return prefix + Host.replace(withoutIps, HiddenAddress)
+    return prefix + (target?.let { "[destination=$it] " } ?: "") + Host.replace(withoutIps, HiddenAddress)
 }

@@ -10,4 +10,5 @@ data class ConnectionTestResult(
     val ipAddress: String? = null,
     val delayPending: Boolean = false,
     val isAether: Boolean = false,
+    val isSniSpoof: Boolean = false,
 ) : Serializable

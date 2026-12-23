@@ -1,0 +1,8 @@
+<resources>
+    <string name="converter_manual_select">Выбрать протокол вручную</string>
+    <string name="converter_manual_title">Выберите протокол</string>
+    <string name="converter_manual_description">Выберите любой вариант протокола. После выбора конфигурации или подписки протокол будет подготовлен и добавлен в my star.</string>
+    <string name="converter_loading_sources">Загрузка источников…</string>
+    <string name="converter_preparing">Подготовка выбранного протокола…</string>
+    <string name="converter_prepare_failed">Не удалось подготовить этот протокол. Проверьте подключение и повторите попытку.</string>
+</resources>

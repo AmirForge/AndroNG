@@ -9,6 +9,36 @@ import org.junit.jupiter.api.Test
 
 class AetherRouteHistoryTest {
     @Test
+    fun `startup SNI can collapse remembered variants into one candidate`() {
+        val base = listOf("--protocol", "masque", "--h2", "--peer", "192.0.2.1:443")
+        val old = AetherNetworkMemory.withPanelSni(base, "chatgpt.com")
+        val current = AetherNetworkMemory.withPanelSni(base, "grok.com")
+        assertEquals(listOf(current), AetherCoreManager.startupCandidates(listOf(old, current), "grok.com"))
+        assertEquals(2, AetherCoreManager.startupCandidates(listOf(old, current), null).size)
+    }
+
+    @Test
+    fun `restart backups skip the failed endpoint and SNI combination and are bounded`() {
+        val current = route(1).copy(masqueSni = "current.example.com")
+        val alternateSni = current.copy(masqueSni = "backup.example.com")
+        val flags = listOf("--protocol", "masque", "--h2", "--ip", "v4", "--masque-sni",
+            requireNotNull(current.masqueSni), "--peer", current.endpoint.toString())
+        val commands = AetherRouteHistory.restartBackupArguments(
+            flags, current, listOf(current, alternateSni, route(2), route(3), route(4), route(5)), ipv6Only = false,
+        )
+        assertEquals(listOf(current.endpoint, route(2).endpoint, route(3).endpoint, route(4).endpoint),
+            commands.map { AetherRouteHistory.candidateOf(it)?.endpoint })
+        assertEquals(alternateSni.masqueSni, AetherCoreManager.valueAfter(commands.first(), "--masque-sni"))
+        val enforced = AetherRouteHistory.restartBackupArguments(
+            flags, current, listOf(alternateSni, route(2), route(3), route(4), route(5)), false, current.masqueSni,
+        )
+        assertEquals((2..5).map { route(it).endpoint }, enforced.map { AetherRouteHistory.candidateOf(it)?.endpoint })
+        assertEquals(emptyList<List<String>>(), AetherRouteHistory.restartBackupArguments(
+            flags, current, listOf(current), ipv6Only = false,
+        ))
+    }
+
+    @Test
     fun `the previously successful route starts first without excluding other routes`() {
         val first = listOf("--protocol", "masque", "--h2", "--peer", "192.0.2.1:443")
         val second = listOf("--protocol", "masque", "--h2", "--peer", "192.0.2.2:443")
@@ -43,6 +73,22 @@ class AetherRouteHistoryTest {
         assertEquals(listOf(second, first), store.routes("64500/masque/h2").candidates())
         assertEquals(emptyList<AetherScanResult>(), store.routes("64501/masque/h2").candidates())
         assertEquals(emptyList<AetherScanResult>(), store.routes("64500/masque/h3", AetherTransport.HTTP3).candidates())
+    }
+
+    @Test
+    fun `asn history restores the SNI with its endpoint and still reads older entries`() {
+        val store = Store()
+        val history = store.routes("64500/masque/h2")
+        val legacy = route(1)
+        val saved = route(2).copy(masqueSni = "saved.example.com")
+        history.recordSuccess(legacy, 900)
+        history.recordSuccess(saved, 500)
+        val candidates = store.routes("64500/masque/h2").candidates()
+        assertEquals(listOf(saved, legacy), candidates)
+        val flags = listOf("--protocol", "masque", "--h2", "--ip", "v4", "--masque-sni", "default.example.com")
+        val command = AetherRouteHistory.rememberedArguments(flags, candidates, ipv6Only = false).first()
+        assertEquals(saved.endpoint, AetherRouteHistory.candidateOf(command)?.endpoint)
+        assertEquals(saved.masqueSni, AetherCoreManager.valueAfter(command, "--masque-sni"))
     }
 
     @Test
@@ -94,6 +140,33 @@ class AetherRouteHistoryTest {
         assertNull(AetherRouteHistory.backupArguments(primary, candidates, ipv6Only = false))
         val backup = AetherRouteHistory.backupArguments(primary, candidates + route(4), ipv6Only = false)
         assertEquals(flags + listOf("--peer", "192.0.2.4:443"), backup)
+    }
+
+    @Test
+    fun `live recovery excludes the active pair but permits the same gateway with another SNI`() {
+        val current = route(1)
+        val command = listOf("--protocol", "masque", "--h2", "--ip", "v4", "--peer", current.endpoint.toString())
+        val alternateSni = current.copy(masqueSni = "backup.example.com")
+        val otherTransport = route(3).copy(transport = AetherTransport.HTTP3)
+        val backups = AetherRouteHistory.recoveryArguments(
+            command, current, listOf(current, alternateSni, route(2), otherTransport), ipv6Only = false,
+        )
+        assertEquals(listOf(current.endpoint, route(2).endpoint), backups.map { AetherRouteHistory.candidateOf(it)?.endpoint })
+        assertEquals("backup.example.com", AetherCoreManager.valueAfter(backups.first(), "--masque-sni"))
+    }
+
+    @Test
+    fun `active tunnel exits and failed tunnel startups are recovery hints`() {
+        assertEquals("h2_keepalive", AetherCoreManager.tunnelFailureReason(
+            "[-] MASQUE tunnel ended: other: tunnel exited: masque: h2 keepalive: broken pipe; reconnecting",
+        ))
+        assertEquals("validation_failed", AetherCoreManager.tunnelFailureReason(
+            "[-] MASQUE tunnel ended: other: tunnel failed before validation: TLS handshake failed unexpected EOF; reconnecting",
+        ))
+        assertEquals("startup_timeout", AetherCoreManager.tunnelFailureReason(
+            "[-] MASQUE tunnel ended: other: [masque] tunnel startup timed out after 30s; reconnecting",
+        ))
+        assertNull(AetherCoreManager.tunnelFailureReason("[h2] keepalive ping failed: broken pipe"))
     }
 
     @Test

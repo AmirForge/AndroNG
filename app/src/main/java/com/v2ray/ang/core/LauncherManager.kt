@@ -24,8 +24,8 @@ import com.v2ray.ang.util.Utils
 object LauncherManager {
 
     /** Soar owns an independent VPN daemon and never loads native code in the UI process. */
-    fun startSoar(context: Context) {
-        MessageHelper.startSoar(context)
+    fun startSoar(context: Context, profileId: String? = null) {
+        MessageHelper.startSoar(context, profileId)
     }
 
     fun startServiceFromToggle(context: Context): Boolean {
@@ -44,6 +44,10 @@ object LauncherManager {
     }
 
     fun startService(context: Context, guid: String? = null) {
+        startService(context, guid, silentStart = false)
+    }
+
+    internal fun startService(context: Context, guid: String?, silentStart: Boolean) {
         LogUtil.i(AppConfig.TAG, "LauncherManager: startService from ${context::class.java.simpleName}")
 
         if (guid != null) {
@@ -51,7 +55,7 @@ object LauncherManager {
         }
 
         try {
-            startContextService(context)
+            startContextService(context, silentStart)
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "LauncherManager: ${e.message}", e)
             context.toast(e.message ?: e.javaClass.simpleName)
@@ -89,7 +93,7 @@ object LauncherManager {
             || Utils.isValidUrl(config.server)
 
     @Throws(Exception::class)
-    private fun startContextService(context: Context) {
+    private fun startContextService(context: Context, silentStart: Boolean = false) {
         // Note: isRunning check is removed here to avoid loading Native libraries in the UI process.
         // The check is performed in CoreServiceManager when the service starts in the daemon process.
 
@@ -120,7 +124,7 @@ object LauncherManager {
         if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PROXY_SHARING)) {
             context.toast(R.string.toast_warning_pref_proxysharing_short)
         } else {
-            context.toast(R.string.toast_services_start)
+            if (!silentStart) context.toast(R.string.toast_services_start)
         }
 
         val isRootMode = SettingsManager.isRootMode()

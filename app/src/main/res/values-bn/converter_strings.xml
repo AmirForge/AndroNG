@@ -1,0 +1,8 @@
+<resources>
+    <string name="converter_manual_select">প্রোটোকল নিজে বেছে নিন</string>
+    <string name="converter_manual_title">একটি প্রোটোকল বেছে নিন</string>
+    <string name="converter_manual_description">সব প্রোটোকল ভ্যারিয়েন্ট থেকে বেছে নিন। কনফিগ বা সাবস্ক্রিপশন বাছাইয়ের পর প্রোটোকল প্রস্তুত করে my star-এ যোগ করা হবে।</string>
+    <string name="converter_loading_sources">উৎস লোড হচ্ছে…</string>
+    <string name="converter_preparing">নির্বাচিত প্রোটোকল প্রস্তুত হচ্ছে…</string>
+    <string name="converter_prepare_failed">এই প্রোটোকল প্রস্তুত করা যায়নি। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।</string>
+</resources>

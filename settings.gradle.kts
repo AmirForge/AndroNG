@@ -22,3 +22,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "v2meda"
 include(":app")
+include(":endpoint-scanner")
+include(":spoof-tester")

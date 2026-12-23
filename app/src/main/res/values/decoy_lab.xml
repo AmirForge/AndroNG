@@ -1,0 +1,17 @@
+<resources>
+    <string name="decoy_lab_title">Decoy222 upload tester</string>
+    <string name="decoy_lab_help">Enter one SNI:IPv4 pair per line. Turn off VPN before testing the current network.</string>
+    <string name="decoy_lab_choose">Select a VLESS WS TLS profile on port 443</string>
+    <string name="decoy_lab_domains">SNI:IPv4, one pair per line</string>
+    <string name="decoy_lab_size">Upload size (KiB)</string>
+    <string name="decoy_lab_progress">Testing %1$s</string>
+    <string name="decoy_lab_core_failed">Core startup failed</string>
+    <string name="decoy_lab_connection_failed">Connection failed</string>
+    <string name="decoy_lab_upload_failed">Upload failed</string>
+    <string name="decoy_lab_complete">Connected</string>
+    <string name="decoy_lab_delay">%1$d ms</string>
+    <string name="decoy_lab_rate">%1$.2f Mbps</string>
+    <string name="decoy_lab_input_error">Enter valid SNI:IPv4 pairs and an upload size from 1 to 16384 KiB.</string>
+    <string name="decoy_lab_need_network">Turn off VPN and connect to Wi-Fi or mobile data.</string>
+    <string name="decoy_lab_run_error">Test stopped. Check the network and selected profile.</string>
+</resources>

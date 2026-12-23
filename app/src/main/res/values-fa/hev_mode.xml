@@ -1,0 +1,5 @@
+<resources>
+    <string name="hev_mode_auto">خودکار</string>
+    <string name="hev_mode_on">روشن</string>
+    <string name="hev_mode_off">خاموش</string>
+</resources>

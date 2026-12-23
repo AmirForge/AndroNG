@@ -10,6 +10,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +28,9 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -69,6 +76,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.core.soar.DnsTunnelEngine
 import com.v2ray.ang.core.AetherRouteRefresh
 import com.v2ray.ang.core.AetherSpeedSettings
 import com.v2ray.ang.enums.AetherScanMode
@@ -81,17 +89,25 @@ import java.util.Date
 @Composable
 internal fun RadarScanSheet(
     schedule: AetherRouteRefresh,
-    managedSchedule: com.v2ray.ang.core.ManagedRouteRefreshSchedule? = null,
     onAction: (MainAction) -> Unit,
     onDismiss: () -> Unit,
+    canSwitchRoute: Boolean = false,
+    dnsBridgeEnabled: Boolean = false,
+    dnsBridgeLoading: Boolean = false,
+    dnsBridgeEngines: List<DnsTunnelEngine> = emptyList(),
+    dnsBridgeEngine: DnsTunnelEngine? = null,
+    dnsBridgeResolverCount: Int = 0,
+    dnsConnectionActive: Boolean = false,
     onCoachNext: (() -> Unit)? = null,
     onCoachSkip: () -> Unit = onDismiss,
 ) {
     val colors = MaterialTheme.colorScheme
     val coaching = onCoachNext != null
     var coachPage by rememberSaveable { mutableIntStateOf(0) }
-    val coachTarget = RadarCoachTarget.entries[coachPage].takeIf { coaching }
+    val coachTargets = RadarCoachTarget.entries.filter { BuildConfig.DEBUG || it != RadarCoachTarget.TURBO }
+    val coachTarget = coachTargets[coachPage.coerceAtMost(coachTargets.lastIndex)].takeIf { coaching }
     var showIpv6Help by rememberSaveable { mutableStateOf(false) }
+    var showDnsBridgeWarning by rememberSaveable { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -170,28 +186,130 @@ internal fun RadarScanSheet(
                     RadarToggle(
                         label = stringResource(R.string.aether_radar_auto_refresh),
                         checked = schedule.enabled || coaching,
-                        onChange = if (coaching || managedSchedule?.enabled != null) null
+                        onChange = if (coaching) null
                         else ({ onAction(MainAction.EnableRouteRefresh(it)) }),
                     )
                 }
                 AnimatedVisibility(schedule.enabled && !coaching) {
-                    if (BuildConfig.DEBUG) {
-                        DebugRadarSchedule(schedule, onAction)
-                    } else {
-                        RadarSchedule(schedule, Modifier.padding(top = 4.dp), managedSchedule?.intervalMinutes == null, onAction)
+                    Column {
+                        RadarSchedule(schedule, Modifier.padding(top = 4.dp), true, onAction)
+                        if (BuildConfig.DEBUG) DebugRadarSchedule(schedule, onAction)
                     }
                 }
             }
 
+            if (!coaching) {
+                val label = stringResource(R.string.dns_bridge_title)
+                HorizontalDivider(color = colors.outlineVariant)
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(
+                            value = dnsBridgeEnabled,
+                            role = Role.Checkbox,
+                            enabled = !dnsBridgeLoading,
+                            onValueChange = { enabled ->
+                                if (enabled) showDnsBridgeWarning = true
+                                else onAction(MainAction.SetDnsBridgeEnabled(false))
+                            },
+                        )
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(painterResource(R.drawable.ic_dns_bridge_satellite), contentDescription = null,
+                        tint = colors.primary, modifier = Modifier.size(24.dp))
+                    Text(label, Modifier.weight(1f), color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium)
+                    Checkbox(checked = dnsBridgeEnabled, onCheckedChange = null, enabled = !dnsBridgeLoading)
+                }
+                if (dnsBridgeLoading) {
+                    Text(stringResource(R.string.dns_bridge_checking), style = MaterialTheme.typography.bodySmall)
+                }
+                AnimatedVisibility(dnsBridgeEnabled && dnsBridgeEngine != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, colors.outlineVariant),
+                    ) {
+                        Column(Modifier.padding(4.dp).selectableGroup()) {
+                            listOf(DnsTunnelEngine.SOAR, DnsTunnelEngine.COTTEN, DnsTunnelEngine.STORM).forEach { engine ->
+                                val selected = engine == dnsBridgeEngine
+                                val available = engine in dnsBridgeEngines
+                                Row(
+                                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (selected) colors.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                                        .selectable(selected, enabled = available && !dnsConnectionActive, role = Role.RadioButton) {
+                                            onAction(MainAction.SelectDnsBridgeEngine(engine))
+                                        }.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(dnsBridgeEngineLabel(engine), Modifier.weight(1f),
+                                        color = colors.onSurface.copy(alpha = if (available) 1f else .38f),
+                                        style = MaterialTheme.typography.bodyMedium)
+                                    if (selected) Icon(painterResource(R.drawable.ic_fab_check), contentDescription = null,
+                                        tint = colors.primary, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                if (dnsBridgeEnabled && dnsBridgeResolverCount > 0) {
+                    Text(stringResource(R.string.dns_bridge_resolver_count, dnsBridgeResolverCount),
+                        Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodySmall)
+                }
+                if (showDnsBridgeWarning) {
+                    AlertDialog(
+                        onDismissRequest = { showDnsBridgeWarning = false },
+                        title = { Text(label) },
+                        text = { Text(stringResource(R.string.dns_bridge_warning)) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                showDnsBridgeWarning = false
+                                onAction(MainAction.SetDnsBridgeEnabled(true))
+                            }) { Text(stringResource(android.R.string.ok)) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showDnsBridgeWarning = false }) {
+                                Text(stringResource(android.R.string.cancel))
+                            }
+                        },
+                    )
+                }
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                RadarGuideTarget(RadarCoachTarget.TURBO, coachTarget) {
+                if (BuildConfig.DEBUG && !coaching) {
+                    OutlinedButton(
+                        enabled = !dnsConnectionActive,
+                        onClick = {
+                            onAction(MainAction.RunHighestUpload)
+                            onDismiss()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.debug_highest_upload_run))
+                    }
+                    OutlinedButton(
+                        enabled = canSwitchRoute,
+                        onClick = {
+                            onAction(MainAction.SwitchAetherRoute)
+                            onDismiss()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.aether_radar_switch_route))
+                    }
+                }
+                if (BuildConfig.DEBUG) RadarGuideTarget(RadarCoachTarget.TURBO, coachTarget) {
                     RadarScanOption(
                         stringResource(R.string.aether_radar_fast),
                         stringResource(R.string.aether_radar_fast_description,
                             AetherSpeedSettings.radarTimeoutSeconds(verified = false)).takeUnless { coaching },
                         R.drawable.ic_real_delay_bolt,
                         primary = true,
-                        enabled = !coaching,
+                        enabled = !coaching && !dnsConnectionActive,
                     ) {
                         onDismiss()
                         onAction(MainAction.ScanAllAetherEndpoints(AetherScanMode.TURBO, schedule.ipv6Only))
@@ -202,9 +320,9 @@ internal fun RadarScanSheet(
                         stringResource(R.string.aether_radar_ranked),
                         stringResource(R.string.aether_radar_fast_description,
                             AetherSpeedSettings.radarTimeoutSeconds(verified = true)).takeUnless { coaching },
-                        R.drawable.ic_fab_check,
-                        primary = false,
-                        enabled = !coaching,
+                        if (BuildConfig.DEBUG) R.drawable.ic_fab_check else R.drawable.ic_real_delay_bolt,
+                        primary = !BuildConfig.DEBUG,
+                        enabled = !coaching && !dnsConnectionActive,
                     ) {
                         onDismiss()
                         onAction(MainAction.ScanAllAetherEndpoints(AetherScanMode.IRONCLAD, schedule.ipv6Only))
@@ -213,7 +331,7 @@ internal fun RadarScanSheet(
             }
             if (onCoachNext != null) {
                 HomeCoachButtons(R.string.home_coach_next, onSkip = onCoachSkip) {
-                    if (coachPage == RadarCoachTarget.entries.lastIndex) onCoachNext()
+                    if (coachPage >= coachTargets.lastIndex) onCoachNext()
                     else coachPage++
                 }
             }
@@ -234,6 +352,12 @@ private fun RadarToggle(label: String, checked: Boolean, onChange: ((Boolean) ->
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
         Switch(checked = checked, onCheckedChange = null)
     }
+}
+
+private fun dnsBridgeEngineLabel(engine: DnsTunnelEngine): String = when (engine) {
+    DnsTunnelEngine.SOAR -> "SOAR"
+    DnsTunnelEngine.STORM -> "Master"
+    DnsTunnelEngine.COTTEN -> "Cotton"
 }
 
 private enum class RadarCoachTarget(@StringRes val note: Int) {

@@ -7,7 +7,7 @@ plugins {
 }
 
 val controlPanelUrl = providers.gradleProperty("controlPanelUrl")
-    .orElse("https://v2meda-control.andro-meda.workers.dev").get().trim().trimEnd('/')
+    .orElse("https://controlpanel.my-andromeda.ir:2087").get().trim().trimEnd('/')
 val multiAbiRelease = providers.gradleProperty("multiAbiRelease").map(String::toBoolean).getOrElse(false)
 
 if (controlPanelUrl.isNotEmpty()) {
@@ -26,8 +26,8 @@ android {
         applicationId = "com.v2meda.android"
         minSdk = 28
         targetSdk = 36
-        versionCode = 794
-        versionName = "1.8.0-beta.1"
+        versionCode = 802
+        versionName = "2.0.0"
         if (!multiAbiRelease) ndk { abiFilters.add("arm64-v8a") }
 
         buildConfigField("String", "DISTRIBUTION", "\"v2meda\"")
@@ -40,7 +40,7 @@ android {
             abi {
                 isEnable = true
                 reset()
-                include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+                include("armeabi-v7a", "arm64-v8a")
                 isUniversalApk = true
             }
         }
@@ -113,6 +113,7 @@ android {
         jniLibs {
             useLegacyPackaging = true
             excludes += setOf("**/libpsiphon-tunnel-core.so", "**/liblyrebird.so")
+            if (multiAbiRelease) excludes += setOf("lib/x86/**", "lib/x86_64/**")
         }
     }
 
@@ -178,3 +179,5 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 }
+
+

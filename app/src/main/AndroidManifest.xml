@@ -57,6 +57,17 @@
         android:usesCleartextTraffic="true">
 
         <service
+            android:name=".service.DecoyCompatibilityService"
+            android:exported="false"
+            android:process=":decoy_compatibility" />
+
+        <service
+            android:name=".ui.main.UploadJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true"
+            android:process=":upload" />
+
+        <service
             android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
             android:enabled="false"
             android:exported="false">
@@ -66,6 +77,9 @@
         </service>
 
         <activity android:name=".ui.soar.SoarActivity" android:exported="false" />
+        <activity android:name=".ui.main.SocialLabActivity" android:exported="false" />
+        <activity android:name=".ui.main.DecoyLabActivity" android:exported="false" />
+        <activity android:name=".ui.main.OutroleLabActivity" android:exported="false" />
         <service
             android:name=".service.SoarVpnService"
             android:exported="false"

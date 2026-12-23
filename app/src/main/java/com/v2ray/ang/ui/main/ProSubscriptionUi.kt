@@ -38,7 +38,10 @@ import com.v2ray.ang.R
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun ProBadge() {
+internal fun ProBadge() { ProGlowText(stringResource(R.string.pro_badge)) }
+
+@Composable
+internal fun ProGlowText(text: String, modifier: Modifier = Modifier, compact: Boolean = false) {
     val transition = rememberInfiniteTransition(label = "Pro glow")
     val glow by transition.animateFloat(0f, 1f,
         infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
@@ -50,7 +53,7 @@ internal fun ProBadge() {
         FontFamily(Font(R.font.greats_race_italic, weight = FontWeight.Normal,
             style = FontStyle.Italic, loadingStrategy = FontLoadingStrategy.Async))
     }
-    Box(Modifier.width(54.dp).height(44.dp).absoluteOffset(x = (-4).dp), contentAlignment = Alignment.Center) {
+    Box(modifier.then(if (compact) Modifier.height(26.dp) else Modifier.width(54.dp).height(44.dp).absoluteOffset(x = (-4).dp)), contentAlignment = Alignment.Center) {
         Canvas(Modifier.matchParentSize().clearAndSetSemantics {}) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val radius = (18f + 12f * glow).dp.toPx()
@@ -63,12 +66,15 @@ internal fun ProBadge() {
             }
         }
         Text(
-            text = stringResource(R.string.pro_badge), color = lerp(color, Color.White, .55f * glow),
-            fontFamily = raceFont, fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic,
-            fontSize = 26.sp, lineHeight = 30.sp, maxLines = 1, softWrap = false,
-            overflow = TextOverflow.Visible,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontSynthesis = FontSynthesis.Weight, textDirection = TextDirection.Ltr,
+            text = text, color = lerp(color, Color.White, .55f * glow),
+            fontFamily = if (compact) null else raceFont, fontWeight = if (compact) null else FontWeight.Bold,
+            fontStyle = if (compact) null else FontStyle.Italic,
+            fontSize = if (compact) MaterialTheme.typography.bodySmall.fontSize else 26.sp,
+            lineHeight = if (compact) MaterialTheme.typography.bodySmall.lineHeight else 30.sp, maxLines = 1, softWrap = false,
+            overflow = if (compact) TextOverflow.Ellipsis else TextOverflow.Visible,
+            style = (if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelLarge).copy(
+                fontSynthesis = if (compact) MaterialTheme.typography.bodySmall.fontSynthesis else FontSynthesis.Weight,
+                textDirection = if (compact) TextDirection.Content else TextDirection.Ltr,
                 shadow = Shadow(color.copy(alpha = .18f + .72f * glow), Offset.Zero, blurRadius = glowRadius),
             ),
         )

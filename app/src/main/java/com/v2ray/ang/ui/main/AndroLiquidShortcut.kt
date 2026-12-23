@@ -28,7 +28,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.v2ray.ang.R
 import kotlin.math.sin
 
@@ -101,11 +104,25 @@ internal fun AndroLiquidShortcut(
                     horizontalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
                     Icon(painterResource(icon), null, Modifier.size(18.dp), tint = colors.primary)
-                    Text(stringResource(current), color = colors.onSurface,
+                    if (homeHeader) HomeShortcutLabel(stringResource(current))
+                    else Text(stringResource(current), color = colors.onSurface,
                         style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                         maxLines = if (compact) 2 else 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
     }
+}
+
+@Composable
+internal fun HomeShortcutLabel(title: String) {
+    val style = MaterialTheme.typography.labelMedium
+    BasicText(
+        text = title,
+        style = style.copy(color = MaterialTheme.colorScheme.onSurface),
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+    )
 }

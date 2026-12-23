@@ -21,6 +21,10 @@ internal data class AetherSpeedSettings(
     val ranking: String = "download",
     val keepOnTie: Boolean = true,
     val emergencyPingMs: Long? = null,
+    val calibrationMode: AetherCalibrationMode? = null,
+    val downloadConnections: Int? = null,
+    val latencyOnly: Boolean = false,
+    val firstValidPing: Boolean = false,
 ) {
     data class Lab(
         val source: String = "default",
@@ -90,7 +94,7 @@ internal data class AetherSpeedSettings(
     }
 
     fun accepts(sample: AetherSpeedSample): Boolean =
-        sample.pingMs?.let { it in 1..(if (maxPingMs == 0L) Long.MAX_VALUE else maxPingMs) } == true &&
+        sample.pingMs?.let { it > 0 && (latencyOnly || maxPingMs == 0L || it <= maxPingMs) } == true &&
             sample.connectionMs?.let { it > 0 } == true && hasThroughput(sample)
 
     fun acceptsEmergency(sample: AetherSpeedSample): Boolean =
@@ -98,11 +102,30 @@ internal data class AetherSpeedSettings(
             ceiling > 0 && copy(maxPingMs = ceiling).accepts(sample) && !accepts(sample)
         }
 
-    fun acceptsCardRefresh(sample: AetherSpeedSample, activeDownloadMbps: Double? = null): Boolean =
-        accepts(sample) && sample.connectionMs?.let { it <= connectTimeoutMs } == true &&
-            sample.downloadedBytes == downloadBytes && sample.downloadMbps?.let {
-                activeDownloadMbps == null || it > activeDownloadMbps
-            } == true
+    fun acceptsCardRefresh(
+        sample: AetherSpeedSample, activeDownloadMbps: Double? = null, activePingMs: Long? = null,
+    ): Boolean =
+        accepts(sample) && if (latencyOnly) {
+            activePingMs == null || requireNotNull(sample.pingMs) < activePingMs
+        } else {
+            sample.connectionMs?.let { it <= connectTimeoutMs } == true &&
+                sample.downloadedBytes == downloadBytes && sample.downloadMbps?.let {
+                    activeDownloadMbps == null || it > activeDownloadMbps
+                } == true
+        }
+
+    fun forRouteHealth(firstValidPing: Boolean = false): AetherSpeedSettings = copy(
+        latencyOnly = true,
+        firstValidPing = firstValidPing,
+        maxPingMs = 0,
+        emergencyPingMs = null,
+        downloadKb = 0,
+        uploadKb = 0,
+        firstByteTimeoutSeconds = 0,
+        connectTimeoutSeconds = 2,
+        timeoutSeconds = 4,
+        lab = lab.copy(source = "default", download = "", upload = "", ping = "", mask = ""),
+    )
 
     fun forQuickScan(cycleLimitSeconds: Long): AetherSpeedSettings = copy(
         downloadKb = minOf(downloadKb, 64),
@@ -116,8 +139,14 @@ internal data class AetherSpeedSettings(
 
     fun forSuperTurbo(): AetherSpeedSettings = forQuickScan(radarTimeoutSeconds(verified = false))
 
+    fun forVerifiedRadar(): AetherSpeedSettings = forRouteHealth(firstValidPing = true).copy(
+        cycleTimeoutSeconds = radarTimeoutSeconds(verified = true),
+        initialScan = AetherScanMode.IRONCLAD,
+        secondaryScan = AetherScanMode.IRONCLAD,
+    )
+
     fun hasThroughput(sample: AetherSpeedSample): Boolean =
-        sample.downloadMbps?.let { it.isFinite() && it > 0 } == true &&
+        latencyOnly || sample.downloadMbps?.let { it.isFinite() && it > 0 } == true &&
             (uploadKb == 0L || sample.uploadMbps?.let { it.isFinite() && it > 0 } == true)
 
     fun <T> rank(candidates: List<T>, sampleOf: (T) -> AetherSpeedSample): List<Pair<T, Int>> =
@@ -125,10 +154,10 @@ internal data class AetherSpeedSettings(
             rankPool(candidates.filter { acceptsEmergency(sampleOf(it)) }, sampleOf)
 
     private fun <T> rankPool(candidates: List<T>, sampleOf: (T) -> AetherSpeedSample): List<Pair<T, Int>> {
-        if (ranking == "latency" || ranking == "connection") {
+        if (latencyOnly || ranking == "latency" || ranking == "connection") {
             val metric: (T) -> Long = {
                 val sample = sampleOf(it)
-                requireNotNull(if (ranking == "latency") sample.pingMs else sample.connectionMs)
+                requireNotNull(if (latencyOnly || ranking == "latency") sample.pingMs else sample.connectionMs)
             }
             val scores = candidates.map(metric).distinct().sortedDescending().withIndex().associate { it.value to it.index }
             return candidates.map { it to (scores.getValue(metric(it)) + sampleOf(it).instagramPoints) }
@@ -173,17 +202,18 @@ internal data class AetherSpeedSettings(
             return null
         }
         val activeEligible = accepts(current) || acceptsEmergency(current)
-        val downloadImproved = requireNotNull(samples[best].downloadMbps) > requireNotNull(current.downloadMbps)
+        val improved = if (latencyOnly) requireNotNull(samples[best].pingMs) < requireNotNull(current.pingMs)
+            else requireNotNull(samples[best].downloadMbps) > requireNotNull(current.downloadMbps)
         val reason = when {
             candidates.isEmpty() -> "no_eligible_candidate"
             best == 0 -> "active_ranked_first"
             !activeEligible -> "active_outside_ping_limit"
-            !downloadImproved -> "active_kept_without_download_improvement"
+            !improved -> if (latencyOnly) "active_kept_without_latency_improvement" else "active_kept_without_download_improvement"
             accepts(samples[best]) && !accepts(current) -> "candidate_passed_normal_ping_limit"
-            else -> "candidate_faster_download"
+            else -> if (latencyOnly) "candidate_lower_latency" else "candidate_faster_download"
         }
         report(reason, ranked)
-        if (best == 0 || (ranking == "download" && keepOnTie && activeEligible && !downloadImproved)) return null
+        if (best == 0 || ((latencyOnly || ranking == "download") && keepOnTie && activeEligible && !improved)) return null
         return candidates[best - 1]
     }
 
@@ -221,7 +251,7 @@ internal data class AetherSpeedSettings(
 
     companion object {
         private const val KEY = "aether_endpoint_speed_test"
-        fun radarTimeoutSeconds(verified: Boolean): Long = if (verified) 30L else 15L
+        fun radarTimeoutSeconds(verified: Boolean): Long = if (verified) 60L else 15L
 
         fun radarTimeoutMs(mode: AetherScanMode?): Long? = when (mode) {
             AetherScanMode.TURBO -> TimeUnit.SECONDS.toMillis(radarTimeoutSeconds(verified = false))
@@ -251,6 +281,16 @@ internal data class AetherSpeedSettings(
     }
 }
 
+internal enum class AetherCalibrationMode {
+    FASTEST, SOCIAL;
+
+    fun accepts(sample: AetherSpeedSample): Boolean =
+        sample.connectionMs?.let { it > 0 } == true && (this == FASTEST || sample.socialPassed == true)
+
+    fun rank(results: List<AetherSpeedResult>): List<AetherSpeedResult> =
+        results.filter { accepts(it.sample) }.sortedBy { it.sample.connectionMs }
+}
+
 internal data class AetherSpeedSample(
     val pingMs: Long? = null,
     val downloadMbps: Double? = null,
@@ -264,6 +304,7 @@ internal data class AetherSpeedSample(
     val uploadHttpError: Int? = null,
     val uploadedBytes: Long? = null,
     val instagramPassed: Boolean? = null,
+    val socialPassed: Boolean? = null,
 ) {
     val instagramPoints: Int get() = if (instagramPassed == true) 1 else 0
 

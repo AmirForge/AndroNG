@@ -20,6 +20,18 @@ class ConnectionTestResultsTest {
     private val combined = measured.copy(country = endpoint.country, ipAddress = endpoint.ipAddress)
 
     @Test
+    fun ipCannotOverrideFailedTarget() = runTest {
+        val events = mutableListOf<ConnectionTestResult>()
+        measureConnectionResults(
+            measureDelay = { delay(50); ConnectionTestResult(-1L) },
+            measureEndpoint = { endpoint.copy(delayMillis = 5L) },
+            requireTargetDelay = true,
+        ) { events += it }
+        assertTrue(events.isNotEmpty())
+        assertTrue(events.all { it.delayMillis == -1L })
+    }
+
+    @Test
     fun `ping is published while the IP request is still running`() = runTest {
         val events = mutableListOf<Pair<Long, ConnectionTestResult>>()
         measureConnectionResults(
